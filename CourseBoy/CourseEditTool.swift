@@ -42,13 +42,15 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 버튼에 마우스를 올리면 뜨는 힌트. 단축키는 화면에 따로 적지 않고 여기에만 둔다.
     var helpText: String {
-        switch self {
-        case .selection: "선택 모드 (S): 경로를 클릭해 지점을 고른다"
-        case .blade: "블레이드 모드 (B): 지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
-        case .zoom: "줌 모드 (Z): 클릭하면 확대, option+클릭하면 축소"
-        case .route: "경로 모드 (R): 지도를 클릭한 자리까지 경로를 잇는다"
+        let detail = switch self {
+        case .selection: "경로를 클릭해 섹션을 고른다"
+        case .blade: "지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
+        case .zoom: "클릭·오른쪽 드래그로 확대, option을 누르면 축소"
+        case .route: "지도를 클릭한 자리까지 경로를 잇는다"
         }
+        return "\(title) (\(shortcut))\n\(detail)\n스페이스+드래그: 화면 이동"
     }
 
     /// 하드웨어 키 코드(입력 소스와 상관없이 같은 키). 한글 입력 중에도 단축키가 먹게 한다.
@@ -232,15 +234,6 @@ struct CourseEditToolBar: View {
                 toolButton(tool)
             }
             Spacer(minLength: 0)
-            if state.tool == .zoom {
-                Text(state.isOptionDown ? "클릭해서 축소" : "클릭해서 확대 · option+클릭 축소")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text("스페이스+드래그로 화면 이동")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 8)
         }
         .padding(.horizontal, 6)
         .frame(height: 30)
@@ -253,17 +246,10 @@ struct CourseEditToolBar: View {
         return Button {
             state.tool = tool
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .frame(width: 16)
-                Text(tool.title)
-                Text(String(tool.shortcut))
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            .font(.callout)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
+            // 이름·단축키는 마우스를 올리면 뜨는 힌트(help)로만 보여 준다.
+            Image(systemName: symbol)
+                .font(.callout)
+                .frame(width: 28, height: 22)
             .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
             .background(
                 RoundedRectangle(cornerRadius: 5)
@@ -273,6 +259,7 @@ struct CourseEditToolBar: View {
         }
         .buttonStyle(.plain)
         .help(tool.helpText)
+        .accessibilityLabel(tool.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

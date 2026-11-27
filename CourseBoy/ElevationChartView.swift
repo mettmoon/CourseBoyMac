@@ -18,7 +18,7 @@ struct ElevationChartView: View {
     var onClearRangeSelection: (() -> Void)? = nil
     /// 외부(구간 목록 등)에서 강조 표시할 거리 구간(km). 드래그 선택과 달리 인스펙터를 열지 않는다.
     var highlightedRangeKm: ClosedRange<Double>? = nil
-    /// 선택된 거리 구간(km)의 고도 그래프는 기본 주황색으로, 나머지는 비활성 색상으로 그린다.
+    /// 선택된 거리 구간(km)의 고도 그래프는 경사도 색을 진하게, 나머지는 옅게 그린다.
     var selectedElevationRangeKm: ClosedRange<Double>? = nil
     /// true면 구간 선택이 확정될 때(드래그 종료 등) 해당 구간이 차트 폭을 꽉 채우도록 확대·스크롤한다.
     var zoomsToRangeSelection: Bool = false
@@ -34,7 +34,8 @@ struct ElevationChartView: View {
     var onBackgroundClick: (() -> Void)? = nil
     /// 비포장 구간(km). 이 구간의 고도 선은 점선으로 긋는다.
     var unpavedRangesKm: [ClosedRange<Double>] = []
-    /// 섹션별로 칠할 거리 구간(km)과 색. 비어 있지 않으면 `selectedElevationRangeKm` 대신 이 색으로 칠한다.
+    /// 섹션별 거리 구간(km)과 색. 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다.
+    /// `isSelected`인 섹션이 있으면 `selectedElevationRangeKm` 대신 그 섹션 밖을 옅게 칠한다.
     var sectionBands: [ElevationSectionBand] = []
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
     var onTapDistance: ((Double) -> Void)? = nil
@@ -85,6 +86,8 @@ struct ElevationChartView: View {
         /// 실제 그리기 시 size 로 곱해서 재사용한다.
         var normalized: [CGPoint] = []
         var breakBeforeIndices: Set<Int> = []
+        /// `normalized`와 같은 순서의 거리·고도·순간 경사도. 경사도 면을 칠할 때 쓴다.
+        var gradeSamples: [RouteGradeColoring.Sample] = []
     }
 
     private func normalizedElevationPoints(minEle: Double, eleSpan: Double) -> [CGPoint] {
@@ -138,6 +141,9 @@ struct ElevationChartView: View {
         }
         elevationCache.normalized = result
         elevationCache.breakBeforeIndices = breaks
+        // 고도가 있는 포인트만 모으므로 `result`와 순서·개수가 같다.
+        let gradeSamples = RouteGradeColoring.gradeSamples(trackPoints)
+        elevationCache.gradeSamples = gradeSamples.count == result.count ? gradeSamples : []
         elevationCache.signature = sig
         return result
     }
@@ -166,6 +172,10 @@ struct ElevationChartView: View {
         return min(max(centerX - width / 2, minX), maxX)
     }
     private let maxMarkerRows = 4
+    /// 경사도 면을 나눌 최소 화면 간격(pt). 이보다 가까운 포인트는 합쳐 평균 경사로 칠한다.
+    private static let minimumGradeSegmentWidth: CGFloat = 2
+    /// 그래프 바닥 섹션 띠의 높이(pt).
+    private static let sectionBandHeight: CGFloat = 2
 
     /// 자연 너비: scale=1 일 때의 콘텐츠 폭
     private var naturalWidth: CGFloat { CGFloat(totalKm) * minPixelsPerKm }
@@ -179,7 +189,9 @@ struct ElevationChartView: View {
     private var stripH: CGFloat {
         visibleRowCount == 0 ? 0 : rowPad + CGFloat(visibleRowCount) * rowHeight + rowPad
     }
-    private var totalHeight: CGFloat { stripH + chartBodyHeight + 16 }
+    private var totalHeight: CGFloat { stripH + chartBodyHeight + axisLabelHeight + 16 }
+    /// 그래프 아래 거리 눈금 레이블 자리. 레이블이 경사도 면·섹션 띠와 겹치지 않게 그래프 밖에 둔다.
+    private let axisLabelHeight: CGFloat = 14
     private let toolbarHeight: CGFloat = 24
     private var visibleRowCount: Int { min(actualRowCount, maxMarkerRows) }
 
@@ -212,7 +224,7 @@ struct ElevationChartView: View {
                                       highlightedRangeKm: highlightedRangeKm,
                                       selectedElevationRangeKm: selectedElevationRangeKm)
                         }
-                        .frame(width: contentWidth, height: stripH + chartBodyHeight)
+                        .frame(width: contentWidth, height: stripH + chartBodyHeight + axisLabelHeight)
                         .overlay(alignment: .leading) {
                             // 가로 스크롤 자동이동용 invisible anchors
                             scrollAnchors(contentWidth: contentWidth)
@@ -528,7 +540,7 @@ struct ElevationChartView: View {
         guard let (minEle, maxEle) = eleRange, maxEle > minEle else { return }
         let eleSpan  = maxEle - minEle
         let bodyTop  = stripH
-        let bodyBot  = size.height
+        let bodyBot  = size.height - axisLabelHeight
         let bodyH    = bodyBot - bodyTop
         let vPad: CGFloat = 6
 
@@ -564,10 +576,15 @@ struct ElevationChartView: View {
             return path.isEmpty ? nil : path
         }()
 
+        // 비포장 구간이 있으면 포장 구간도 같은 두께와 진하기로 그어 실선과 점선의 차이만 보이게 한다(모바일과 같다).
+        let showsSurface = unpavedClip != nil
+        let lineWidth: CGFloat = showsSurface ? 2 : 1.5
+        let lineColor = Color.primary.opacity(showsSurface ? 0.9 : 0.55)
+
         func strokeElevationLine(_ line: Path, in context: GraphicsContext, color: Color) {
             guard let unpavedClip else {
                 context.stroke(line, with: .color(color),
-                               style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                               style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
                 return
             }
             var paved = context
@@ -575,100 +592,85 @@ struct ElevationChartView: View {
             outside.addPath(unpavedClip)
             paved.clip(to: outside, style: FillStyle(eoFill: true))
             paved.stroke(line, with: .color(color),
-                         style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                         style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
             var unpaved = context
             unpaved.clip(to: unpavedClip)
             unpaved.stroke(line, with: .color(color),
-                           style: StrokeStyle(lineWidth: 1.5, lineCap: .butt, lineJoin: .round, dash: [4, 3]))
+                           style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt, lineJoin: .round, dash: [4, 3]))
         }
 
-        func drawElevation(
-            in context: GraphicsContext,
-            fillTop: Color,
-            fillBottom: Color,
-            stroke: Color
-        ) {
-            var groupStart = 0
-            for groupEnd in groupEnds where groupEnd > groupStart {
-                let firstPt = denormalize(normalized[groupStart])
-                let lastPt = denormalize(normalized[groupEnd - 1])
-
-                var fillPath = Path()
-                fillPath.move(to: CGPoint(x: firstPt.x, y: bodyBot))
-                for index in groupStart ..< groupEnd {
-                    fillPath.addLine(to: denormalize(normalized[index]))
-                }
-                fillPath.addLine(to: CGPoint(x: lastPt.x, y: bodyBot))
-                fillPath.closeSubpath()
-                context.fill(fillPath, with: .linearGradient(
-                    Gradient(colors: [fillTop, fillBottom]),
-                    startPoint: CGPoint(x: 0, y: bodyTop),
-                    endPoint: CGPoint(x: 0, y: bodyBot)
-                ))
-
-                if groupEnd - groupStart >= 2 {
-                    var linePath = Path()
-                    linePath.move(to: firstPt)
-                    for index in (groupStart + 1) ..< groupEnd {
-                        linePath.addLine(to: denormalize(normalized[index]))
-                    }
-                    strokeElevationLine(linePath, in: context, color: stroke)
-                }
-                groupStart = groupEnd
-            }
+        // ── 경사도 면과 고도 선 (모바일 고도 그래프와 같은 규칙) ──
+        // 화면에서 `minimumGradeSegmentWidth`보다 가까운 포인트는 건너뛰고,
+        // 여러 포인트를 한 구간으로 합칠 때는 그 구간의 평균 경사로 칠한다.
+        let gradeSamples = elevationCache.gradeSamples
+        func segmentGrade(from start: Int, to end: Int) -> Double {
+            guard gradeSamples.count == normalized.count else { return 0 }
+            let a = gradeSamples[start]
+            let b = gradeSamples[end]
+            let meters = (b.km - a.km) * 1000
+            guard meters > RouteGradeColoring.gradeHalfWindowKm * 2000 else { return b.grade }
+            return (b.ele - a.ele) / meters * 100
         }
 
-        if !sectionBands.isEmpty {
-            // 섹션마다 그 색으로 칠한다. 고른 섹션은 진하게, 나머지는 옅게 칠한다.
-            for band in sectionBands where band.rangeKm.upperBound > band.rangeKm.lowerBound {
-                let x1 = min(max(xPos(band.rangeKm.lowerBound), 0), size.width)
-                let x2 = min(max(xPos(band.rangeKm.upperBound), 0), size.width)
-                let clipRect = CGRect(x: min(x1, x2), y: 0, width: abs(x2 - x1), height: size.height)
-                ctx.drawLayer { bandContext in
-                    bandContext.clip(to: Path(clipRect))
-                    drawElevation(
-                        in: bandContext,
-                        fillTop: band.color.opacity(band.isSelected ? 0.55 : 0.25),
-                        fillBottom: band.color.opacity(band.isSelected ? 0.12 : 0.05),
-                        stroke: band.color.opacity(band.isSelected ? 1 : 0.55)
-                    )
+        var gradePaths: [GradeBand: Path] = [:]
+        var profileLine = Path()
+        var groupStart = 0
+        for groupEnd in groupEnds where groupEnd > groupStart {
+            var previousIndex = groupStart
+            var previous = denormalize(normalized[groupStart])
+            profileLine.move(to: previous)
+            if groupEnd - groupStart >= 2 {
+                for index in (groupStart + 1) ..< groupEnd {
+                    let point = denormalize(normalized[index])
+                    guard point.x - previous.x >= Self.minimumGradeSegmentWidth || index == groupEnd - 1 else { continue }
+                    let band = GradeBand(grade: segmentGrade(from: previousIndex, to: index))
+                    var quad = Path()
+                    quad.move(to: CGPoint(x: previous.x, y: bodyBot))
+                    quad.addLine(to: previous)
+                    quad.addLine(to: point)
+                    quad.addLine(to: CGPoint(x: point.x, y: bodyBot))
+                    quad.closeSubpath()
+                    gradePaths[band, default: Path()].addPath(quad)
+                    profileLine.addLine(to: point)
+                    previous = point
+                    previousIndex = index
                 }
             }
-        } else if selectedElevationRangeKm == nil {
-            drawElevation(
-                in: ctx,
-                fillTop: Color.orange.opacity(0.55),
-                fillBottom: Color.orange.opacity(0.12),
-                stroke: .orange
-            )
+            groupStart = groupEnd
+        }
+
+        func drawProfile(in context: GraphicsContext, dimmed: Bool) {
+            for (band, path) in gradePaths {
+                context.fill(path, with: .color(Color(nsColor: band.color).opacity(dimmed ? 0.25 : 0.85)))
+            }
+            strokeElevationLine(profileLine, in: context, color: dimmed ? lineColor.opacity(0.45) : lineColor)
+        }
+
+        // 고른 섹션(없으면 `selectedElevationRangeKm`) 밖은 옅게 칠한다.
+        let emphasisRangesKm: [ClosedRange<Double>] = {
+            let selectedSections = sectionBands.filter(\.isSelected).map(\.rangeKm)
+            if !selectedSections.isEmpty { return selectedSections }
+            return selectedElevationRangeKm.map { [$0] } ?? []
+        }().filter { $0.upperBound > $0.lowerBound }
+
+        if emphasisRangesKm.isEmpty {
+            drawProfile(in: ctx, dimmed: false)
         } else {
-            let inactiveColor = Color(nsColor: NSColor.secondaryLabelColor)
-            drawElevation(
-                in: ctx,
-                fillTop: inactiveColor.opacity(0.28),
-                fillBottom: inactiveColor.opacity(0.06),
-                stroke: inactiveColor.opacity(0.55)
-            )
-        }
-
-        if sectionBands.isEmpty, let selectedElevationRangeKm,
-           selectedElevationRangeKm.upperBound > selectedElevationRangeKm.lowerBound {
-            let x1 = min(max(xPos(selectedElevationRangeKm.lowerBound), 0), size.width)
-            let x2 = min(max(xPos(selectedElevationRangeKm.upperBound), 0), size.width)
-            let clipRect = CGRect(
-                x: min(x1, x2),
-                y: bodyTop,
-                width: abs(x2 - x1),
-                height: bodyH
-            )
-            ctx.drawLayer { highlightedContext in
-                highlightedContext.clip(to: Path(clipRect))
-                drawElevation(
-                    in: highlightedContext,
-                    fillTop: Color.orange.opacity(0.55),
-                    fillBottom: Color.orange.opacity(0.12),
-                    stroke: .orange
-                )
+            var emphasis = Path()
+            for range in emphasisRangesKm {
+                let x1 = min(max(xPos(range.lowerBound), 0), size.width)
+                let x2 = min(max(xPos(range.upperBound), 0), size.width)
+                emphasis.addRect(CGRect(x: min(x1, x2), y: 0, width: abs(x2 - x1), height: size.height))
+            }
+            ctx.drawLayer { dimmedContext in
+                var outside = Path(CGRect(origin: .zero, size: size))
+                outside.addPath(emphasis)
+                dimmedContext.clip(to: outside, style: FillStyle(eoFill: true))
+                drawProfile(in: dimmedContext, dimmed: true)
+            }
+            ctx.drawLayer { emphasizedContext in
+                emphasizedContext.clip(to: emphasis)
+                drawProfile(in: emphasizedContext, dimmed: false)
             }
         }
 
@@ -696,17 +698,44 @@ struct ElevationChartView: View {
         var km = firstTick
         while km <= totalKm + tickInterval * 0.01 {
             let tx = xPos(km)
-            // 눈금선 (차트 하단 ~ bodyBot)
+            // 눈금선 (그래프 바닥 아래로 짧게)
             var tick = Path()
-            tick.move(to: CGPoint(x: tx, y: bodyBot - 8))
-            tick.addLine(to: CGPoint(x: tx, y: bodyBot))
+            tick.move(to: CGPoint(x: tx, y: bodyBot))
+            tick.addLine(to: CGPoint(x: tx, y: bodyBot + 4))
             ctx.stroke(tick, with: .color(.secondary.opacity(0.4)),
                        style: StrokeStyle(lineWidth: 0.5))
             // 눈금 레이블
             let label = km < 1 ? String(format: "%.1fkm", km) : "\(Int(km))km"
             ctx.draw(Text(AttributedString(label, attributes: tickAttrs)),
-                     at: CGPoint(x: tx + 2, y: bodyBot - 9), anchor: .bottomLeading)
+                     at: CGPoint(x: tx + 2, y: bodyBot + 2), anchor: .topLeading)
             km += tickInterval
+        }
+
+        // ── 바닥의 섹션 띠 (모바일과 같다) ────────────────────────
+        // 섹션이 둘 이상일 때만, 섹션마다 그 색으로 칠하고 띠 사이를 띄워 섹션이 어디서 나뉘는지 보여 준다.
+        let sectionRuns = sectionBands
+            .filter { $0.rangeKm.upperBound > $0.rangeKm.lowerBound }
+            .sorted { $0.rangeKm.lowerBound < $1.rangeKm.lowerBound }
+        if sectionRuns.count > 1, let firstRun = sectionRuns.first, let lastRun = sectionRuns.last {
+            let height = Self.sectionBandHeight
+            let gap: CGFloat = 1
+            let top = bodyBot - height
+            // 띠가 같은 계열의 경사도 면에 묻히지 않게 밝은 바탕을 먼저 깐다.
+            let backingMinX = xPos(firstRun.rangeKm.lowerBound)
+            let backing = CGRect(
+                x: backingMinX,
+                y: top - gap,
+                width: xPos(lastRun.rangeKm.upperBound) - backingMinX,
+                height: height + gap
+            )
+            ctx.fill(Path(backing), with: .color(.white.opacity(0.9)))
+            for (offset, run) in sectionRuns.enumerated() {
+                let minX = xPos(run.rangeKm.lowerBound) + (offset == 0 ? 0 : gap / 2)
+                let maxX = xPos(run.rangeKm.upperBound) - (offset == sectionRuns.count - 1 ? 0 : gap / 2)
+                guard maxX > minX else { continue }
+                ctx.fill(Path(CGRect(x: minX, y: top, width: maxX - minX, height: height)),
+                         with: .color(run.color))
+            }
         }
 
         // ── 고도 min/max 레이블 ────────────────────────────────

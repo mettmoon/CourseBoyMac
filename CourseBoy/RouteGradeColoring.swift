@@ -119,15 +119,15 @@ enum RouteGradeColoring {
         return runs
     }
 
-    private struct Sample {
+    struct Sample {
         var trackIndex: Int
         var km: Double
         var ele: Double
         var grade: Double
     }
 
-    /// 고도가 있는 포인트마다 앞뒤 `gradeHalfWindowKm` 구간의 경사도.
-    private static func gradeSamples(_ trackPoints: [TrackPoint]) -> [Sample] {
+    /// 고도가 있는 포인트마다 앞뒤 `gradeHalfWindowKm` 구간의 경사도. 고도 그래프의 경사도 면도 이 값으로 칠한다.
+    static func gradeSamples(_ trackPoints: [TrackPoint]) -> [Sample] {
         var raw: [Sample] = []
         raw.reserveCapacity(trackPoints.count)
         for (index, point) in trackPoints.enumerated() {

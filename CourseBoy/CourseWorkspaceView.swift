@@ -166,7 +166,8 @@ struct CourseWorkspaceView: View {
                     zoomsToRangeSelection: true,
                     zoomResetToken: zoomResetToken,
                     onBackgroundClick: { selectedCueIDs.removeAll() },
-                    unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? []
+                    unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? [],
+                    sectionBands: elevationSectionBands(for: course)
                 )
             }
         }
@@ -186,6 +187,18 @@ struct CourseWorkspaceView: View {
         let status = await store.surfaceStatus(for: trackPoints)
         guard !Task.isCancelled else { return }
         surfaceStatus = status
+    }
+
+    /// 고도 그래프 바닥에 띠로 표시할 섹션. 색은 지도의 섹션 선과 같다.
+    private func elevationSectionBands(for course: CourseRecord) -> [ElevationSectionBand] {
+        zip(course.sectionTracks, course.visibleSectionColorHexes).map { track, colorHex in
+            let lengthKm = track.points.last?.cumKm ?? 0
+            return ElevationSectionBand(
+                rangeKm: track.courseStartKm ... (track.courseStartKm + lengthKm),
+                color: Color(nsColor: SectionPalette.nsColor(colorHex)),
+                isSelected: false
+            )
+        }
     }
 
     private func focusedDistanceKm(for pts: [TrackPoint], course: CourseRecord) -> Double? {

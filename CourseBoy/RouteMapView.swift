@@ -128,7 +128,49 @@ func fitMapCamera(_ map: MKMapView, to rect: MKMapRect, minimumMeters: Double = 
 final class HoverMapView: MKMapView {
     var onRouteMouseMoved: ((HoverMapView, CGPoint) -> Void)?
     var onRouteMouseExited: ((HoverMapView) -> Void)?
+    /// 마우스 왼쪽 버튼을 누르거나(true) 뗄 때(false) 호출한다.
+    var onMouseButtonChanged: ((Bool) -> Void)?
     private var routeTrackingArea: NSTrackingArea?
+    /// 편집 도구가 정한 커서. nil이면 MapKit 기본 커서를 쓴다.
+    private var toolCursor: NSCursor?
+
+    func setToolCursor(_ cursor: NSCursor?) {
+        guard cursor !== toolCursor else { return }
+        toolCursor = cursor
+        window?.invalidateCursorRects(for: self)
+        if let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+            (cursor ?? .arrow).set()
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let toolCursor { addCursorRect(bounds, cursor: toolCursor) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if let toolCursor {
+            toolCursor.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onMouseButtonChanged?(true)
+        toolCursor?.set()
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        super.mouseDragged(with: event)
+        toolCursor?.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onMouseButtonChanged?(false)
+        super.mouseUp(with: event)
+    }
 
     override func updateTrackingAreas() {
         if let routeTrackingArea {
@@ -148,6 +190,7 @@ final class HoverMapView: MKMapView {
     override func mouseMoved(with event: NSEvent) {
         onRouteMouseMoved?(self, convert(event.locationInWindow, from: nil))
         super.mouseMoved(with: event)
+        toolCursor?.set()
     }
 
     override func mouseExited(with event: NSEvent) {

@@ -79,10 +79,12 @@ struct CourseEditorView: View {
     @State private var selectedCueID: UUID?
     @State private var editingCueID: UUID?
     @State private var rangeSelection: ChartRangeSelection?
-    @State private var pinnedDistanceKm: Double?
     @State private var isInspectorPresented = true
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
     @State private var zoomResetToken = 0
+    /// 지도·고도 그래프 클릭이 하는 일(선택·블레이드·줌·경로)과 option·스페이스 키 상태.
+    @State private var toolState = CourseEditToolState()
+    @State private var keyMonitor = CourseEditKeyMonitor()
 
     // 카카오 검색
     @State private var searchQuery = ""
@@ -140,7 +142,6 @@ struct CourseEditorView: View {
             CourseEditorCuesheetSidebar(
                 draft: draft,
                 selectedCueID: $selectedCueID,
-                pinnedDistanceKm: $pinnedDistanceKm,
                 onEditCue: { editingCueID = $0 }
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
@@ -173,19 +174,23 @@ struct CourseEditorView: View {
         }
         .onChange(of: draft.sections.map(\.id)) {
             rangeSelection = nil
-            pinnedDistanceKm = nil
         }
         .onChange(of: draft.sections.map(\.distanceKm)) {
             rangeSelection = nil
-            pinnedDistanceKm = nil
         }
         .onChange(of: draft.sections.map(\.isHidden)) {
             // 가림 상태가 바뀌면 코스 누적 거리가 달라지므로 거리 기반 선택을 비운다.
             rangeSelection = nil
-            pinnedDistanceKm = nil
         }
         // ESC는 편집기를 닫지 않고, 구간 선택이 있을 때만 해제한다.
         .onEscapeKey(isEnabled: rangeSelection != nil) { clearRangeSelection() }
+        .onAppear {
+            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
+        }
+        .onChange(of: mapViewRef) {
+            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
+        }
+        .onDisappear { keyMonitor.stop() }
         .task(id: CourseSurfaceTaskKey(trackPoints: draft.allCourseTrackPoints)) {
             await loadSurface()
         }
@@ -269,14 +274,12 @@ struct CourseEditorView: View {
 
     @ViewBuilder
     private var inspectorPane: some View {
-        if rangeSelection != nil || pinnedDistanceKm != nil {
+        if rangeSelection != nil {
             VStack(spacing: 0) {
                 SelectionInspectorStack(
                     trackPoints: draft.allCourseTrackPoints,
                     rangeSelection: rangeSelection,
-                    pinnedDistanceKm: pinnedDistanceKm,
-                    onClearRange: { clearRangeSelection() },
-                    onClearPin: { pinnedDistanceKm = nil }
+                    onClearRange: { clearRangeSelection() }
                 )
                 if let range = rangeSelection {
                     Divider()
@@ -308,53 +311,63 @@ struct CourseEditorView: View {
     @ViewBuilder
     private var detailPane: some View {
         VSplitView {
-            ZStack(alignment: .topTrailing) {
-                CourseEditMapView(
-                    draft: draft,
-                    isCalculating: $isCalculating,
-                    searchResults: $searchResults,
-                    mapViewRef: $mapViewRef,
-                    selectedCueID: selectedCueID,
-                    rangeSelection: selectedSectionMapRange,
-                    cameraRangeSelection: rangeSelection,
-                    zoomResetToken: zoomResetToken,
-                    hoverInfo: $hoverInfo,
-                    pinnedDistanceKm: pinnedDistanceKm,
-                    mapStyle: mapStyle.wrappedValue,
-                    tileSource: MapFileStore.shared.displayTileSource,
-                    routeColorMode: effectiveRouteColor,
-                    unpavedRuns: effectiveRouteColor == .surface ? surfaceStatus?.analysis?.unpavedRuns : nil,
-                    routingProfile: routeProfile.wrappedValue,
-                    onSelectCue: { selectedCueID = $0 },
-                    onDeselectFocus: { selectedCueID = nil },
-                    onSearchInVisibleRect: { rect in
-                        performSearch(in: rect)
-                    },
-                    onPinDistance: { km in
-                        pinnedDistanceKm = draft.courseDistanceKm(
-                            forSelectedSectionLocalDistanceKm: km
+            VStack(spacing: 0) {
+                ZStack(alignment: .topTrailing) {
+                    CourseEditMapView(
+                        draft: draft,
+                        isCalculating: $isCalculating,
+                        searchResults: $searchResults,
+                        mapViewRef: $mapViewRef,
+                        selectedCueID: selectedCueID,
+                        rangeSelection: selectedSectionMapRange,
+                        cameraRangeSelection: rangeSelection,
+                        zoomResetToken: zoomResetToken,
+                        hoverInfo: $hoverInfo,
+                        mapStyle: mapStyle.wrappedValue,
+                        tileSource: MapFileStore.shared.displayTileSource,
+                        routeColorMode: effectiveRouteColor,
+                        unpavedRuns: effectiveRouteColor == .surface ? surfaceStatus?.analysis?.unpavedRuns : nil,
+                        routingProfile: routeProfile.wrappedValue,
+                        toolState: toolState,
+                        editTool: toolState.tool,
+                        toolCursor: toolState.cursor,
+                        onSelectCue: { selectedCueID = $0 },
+                        onDeselectFocus: { selectedCueID = nil },
+                        onSearchInVisibleRect: { rect in
+                            performSearch(in: rect)
+                        },
+                        onSelectRoute: { courseKm in
+                            // 누른 경로의 섹션을 고른다.
+                            if let index = draft.sectionIndex(containingCourseDistanceKm: courseKm) {
+                                draft.selectSection(draft.sections[index].id)
+                            }
+                        },
+                        onBladeSplit: { courseKm in
+                            splitSectionFromElevation(distanceKm: courseKm)
+                        }
+                    )
+                    // 지도 도구(장소 검색·지도 종류)는 지도 우상단에 모아 둔다.
+                    HStack(spacing: 6) {
+                        placeSearchField
+                        MapStylePicker(
+                            selection: mapStyle,
+                            routeColor: routeColor,
+                            routeColorOptions: RouteColorMode.options(hasSurface: surfaceStatus?.analysis != nil)
                         )
                     }
-                )
-                // 지도 도구(장소 검색·지도 종류)는 지도 우상단에 모아 둔다.
-                HStack(spacing: 6) {
-                    placeSearchField
-                    MapStylePicker(
-                        selection: mapStyle,
-                        routeColor: routeColor,
-                        routeColorOptions: RouteColorMode.options(hasSurface: surfaceStatus?.analysis != nil)
-                    )
+                    .padding(8)
                 }
-                .padding(8)
-            }
-            .overlay(alignment: .topLeading) {
-                if isCalculating {
-                    Label("경로 계산 중…", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.caption)
-                        .padding(6)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .padding(8)
+                .overlay(alignment: .topLeading) {
+                    if isCalculating {
+                        Label("경로 계산 중…", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                            .padding(6)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(8)
+                    }
                 }
+                Divider()
+                CourseEditToolBar(state: toolState)
             }
             .frame(minHeight: 200)
             elevationPane
@@ -390,7 +403,6 @@ struct CourseEditorView: View {
                 focusedDistanceKm: focusedDistanceKm(),
                 hoverInfo: $hoverInfo,
                 rangeSelection: $rangeSelection,
-                pinnedDistanceKm: $pinnedDistanceKm,
                 selectedElevationRangeKm: draft.selectedSectionCourseRangeKm,
                 zoomsToRangeSelection: true,
                 zoomResetToken: zoomResetToken,
@@ -404,7 +416,15 @@ struct CourseEditorView: View {
                     triggerSearch()
                 },
                 onBackgroundClick: { selectedCueID = nil },
-                unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? []
+                unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? [],
+                sectionBands: elevationSectionBands(),
+                onTapDistance: { km in
+                    // 누른 지점의 섹션을 고른다. 편집 화면에서는 지점을 고정하지 않는다.
+                    if let index = draft.sectionIndex(containingCourseDistanceKm: km) {
+                        draft.selectSection(draft.sections[index].id)
+                    }
+                },
+                toolState: toolState
             )
         }
     }
@@ -457,6 +477,20 @@ struct CourseEditorView: View {
         let status = await store.surfaceStatus(for: points)
         guard !Task.isCancelled else { return }
         surfaceStatus = status
+    }
+
+    /// 고도 그래프에 섹션 색을 칠할 구간. 가린 섹션은 코스 거리에 들지 않으므로 뺀다.
+    private func elevationSectionBands() -> [ElevationSectionBand] {
+        draft.sections.indices.compactMap { index in
+            let section = draft.sections[index]
+            guard !section.isHidden else { return nil }
+            let start = draft.courseStartKm(forSectionAt: index)
+            return ElevationSectionBand(
+                rangeKm: start ... (start + section.distanceKm),
+                color: Color(nsColor: SectionPalette.nsColor(section.colorHex)),
+                isSelected: section.id == draft.selectedSectionID
+            )
+        }
     }
 
     private func focusedDistanceKm() -> Double? {
@@ -522,7 +556,6 @@ struct CourseEditorView: View {
             NSSound.beep()
             return
         }
-        pinnedDistanceKm = nil
     }
 
     private func saveDraftTCX() {
@@ -816,7 +849,6 @@ private struct RouteProfilePicker: View {
 private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
     @Binding var selectedCueID: UUID?
-    @Binding var pinnedDistanceKm: Double?
     var onEditCue: (UUID) -> Void
 
     @State private var showAddSheet = false
@@ -966,12 +998,10 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 확인 없이 바로 지운다. 실행 취소(⌘Z)로 되돌릴 수 있다.
     private func deleteSelectedSection() {
         draft.deleteSelectedSection()
-        pinnedDistanceKm = nil
     }
 
     private func insertImportedSections(_ sections: [CourseSection]) {
         draft.insertSections(sections)
-        pinnedDistanceKm = nil
     }
 
     private func showSectionImportError(_ message: String, detail: String) {
@@ -994,17 +1024,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 Spacer()
                 Menu {
                     Button {
-                        if let km = selectedPinnedLocalKm {
-                            _ = draft.splitSelectedSection(atDistanceKm: km)
-                        }
-                    } label: {
-                        Label("고정 지점에서 분할", systemImage: "scissors")
-                    }
-                    .disabled(selectedPinnedLocalKm == nil)
-
-                    Button {
                         draft.mergeSelectedWithNext()
-                        pinnedDistanceKm = nil
                     } label: {
                         Label("다음 섹션과 합치기", systemImage: "arrow.triangle.merge")
                     }
@@ -1012,7 +1032,6 @@ private struct CourseEditorCuesheetSidebar: View {
 
                     Button {
                         draft.duplicateSection(draft.selectedSectionID)
-                        pinnedDistanceKm = nil
                     } label: {
                         Label("섹션 복제", systemImage: "plus.square.on.square")
                     }
@@ -1063,9 +1082,10 @@ private struct CourseEditorCuesheetSidebar: View {
                 }
                 .onMove { source, destination in
                     draft.moveSections(fromOffsets: source, toOffset: destination)
-                    pinnedDistanceKm = nil
                 }
             }
+            // 섹션을 고른 상태에서 delete 키를 누르면 바로 지운다(⌘Z로 되돌릴 수 있다).
+            .onDeleteCommand { deleteSelectedSection() }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, Self.sectionRowHeight)
@@ -1087,7 +1107,6 @@ private struct CourseEditorCuesheetSidebar: View {
         HStack(spacing: 6) {
             Button {
                 draft.toggleSectionHidden(section.id)
-                pinnedDistanceKm = nil
             } label: {
                 Image(systemName: section.isHidden ? "eye.slash" : "eye")
                     .foregroundStyle(section.isHidden ? .tertiary : .secondary)
@@ -1185,7 +1204,6 @@ private struct CourseEditorCuesheetSidebar: View {
 
         Button {
             draft.toggleSectionHidden(section.id)
-            pinnedDistanceKm = nil
         } label: {
             Label(section.isHidden ? "보이기" : "가리기",
                   systemImage: section.isHidden ? "eye" : "eye.slash")
@@ -1201,7 +1219,6 @@ private struct CourseEditorCuesheetSidebar: View {
 
         Button {
             draft.duplicateSection(section.id)
-            pinnedDistanceKm = nil
         } label: {
             Label("복제", systemImage: "plus.square.on.square")
         }
@@ -1210,19 +1227,7 @@ private struct CourseEditorCuesheetSidebar: View {
 
         Button {
             draft.selectSection(section.id)
-            if let courseKm = pinnedDistanceKm,
-               let km = draft.selectedSectionLocalDistanceKm(forCourseDistanceKm: courseKm) {
-                _ = draft.splitSelectedSection(atDistanceKm: km)
-            }
-        } label: {
-            Label("고정 지점에서 분할", systemImage: "scissors")
-        }
-        .disabled(draft.selectedSectionID != section.id || selectedPinnedLocalKm == nil)
-
-        Button {
-            draft.selectSection(section.id)
             draft.mergeSelectedWithNext()
-            pinnedDistanceKm = nil
         } label: {
             Label("다음 섹션과 합치기", systemImage: "arrow.triangle.merge")
         }
@@ -1247,12 +1252,6 @@ private struct CourseEditorCuesheetSidebar: View {
         guard let id = renamingSectionID else { return }
         renamingSectionID = nil
         draft.renameSection(id, to: renameText)
-    }
-
-    private var selectedPinnedLocalKm: Double? {
-        pinnedDistanceKm.flatMap {
-            draft.selectedSectionLocalDistanceKm(forCourseDistanceKm: $0)
-        }
     }
 
     private func deleteCue(_ id: UUID) {
@@ -1941,8 +1940,6 @@ struct CourseEditMapView: NSViewRepresentable {
     var zoomResetToken: Int = 0
     /// 고도 그래프와 지도가 함께 쓰는 hover 지점. 거리는 코스 전체 기준(km)이다.
     @Binding var hoverInfo: RouteHoverInfo?
-    /// 고정 지점의 코스 누적 거리(km). 선택한 섹션이 아닌 섹션의 지점일 수도 있다.
-    var pinnedDistanceKm: Double?
     var mapStyle: MapStyleOption = .standard
     /// 기본 지도 위에 덮을 사용자 지도 파일.
     var tileSource: GarminTileSource? = nil
@@ -1951,18 +1948,27 @@ struct CourseEditMapView: NSViewRepresentable {
     /// 노면 방식일 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
     var routingProfile: OSRMRouteProfile = .defaultProfile
+    /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
+    var toolState: CourseEditToolState
+    /// 도구·커서가 바뀌면 지도를 다시 맞추도록 값으로도 받는다.
+    var editTool: CourseEditTool = .selection
+    var toolCursor: NSCursor? = nil
     var onSelectCue: (UUID) -> Void
     var onDeselectFocus: () -> Void
     var onSearchInVisibleRect: (MKMapRect) -> Void
-    var onPinDistance: ((Double) -> Void)? = nil
+    /// 선택 모드에서 경로를 누르면 호출. 인자: 코스 누적 거리(km).
+    var onSelectRoute: ((Double) -> Void)? = nil
+    /// 블레이드 모드에서 경로를 클릭하면 호출. 인자: 코스 누적 거리(km).
+    var onBladeSplit: ((Double) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(draft: draft, isCalculatingBinding: $isCalculating,
                     searchResultsBinding: $searchResults,
                     routingProfile: routingProfile,
+                    toolState: toolState,
                     onSelectCue: onSelectCue,
                     onDeselectFocus: onDeselectFocus,
-                    onPinDistance: onPinDistance,
+                    onSelectRoute: onSelectRoute,
                     onSearchInVisibleRect: onSearchInVisibleRect)
     }
 
@@ -1970,6 +1976,7 @@ struct CourseEditMapView: NSViewRepresentable {
         if let hover = map as? HoverMapView {
             hover.onRouteMouseMoved = nil
             hover.onRouteMouseExited = nil
+            hover.onMouseButtonChanged = nil
         }
         coordinator.hoverInfoBinding = nil
         coordinator.removeTooltip()
@@ -1983,6 +1990,9 @@ struct CourseEditMapView: NSViewRepresentable {
         }
         map.onRouteMouseExited = { [weak coordinator] map in
             coordinator?.clearHover(in: map)
+        }
+        map.onMouseButtonChanged = { [weak coordinator] isDown in
+            coordinator?.handleMouseButton(isDown: isDown)
         }
         map.delegate = context.coordinator
         map.showsCompass = true
@@ -2003,6 +2013,14 @@ struct CourseEditMapView: NSViewRepresentable {
         leftClick.buttonMask = 1
         map.addGestureRecognizer(leftClick)
 
+        // 줌 모드에서 드래그하면 시작 지점을 기준으로 끄는 만큼 확대·축소한다.
+        let zoomDrag = NSPanGestureRecognizer(target: context.coordinator,
+                                              action: #selector(Coordinator.handleZoomDrag(_:)))
+        zoomDrag.buttonMask = 1
+        zoomDrag.isEnabled = false
+        map.addGestureRecognizer(zoomDrag)
+        context.coordinator.zoomDragGesture = zoomDrag
+
         return map
     }
 
@@ -2017,10 +2035,13 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.hoverInfoBinding = $hoverInfo
         context.coordinator.onSelectCue = onSelectCue
         context.coordinator.onDeselectFocus = onDeselectFocus
-        context.coordinator.onPinDistance = onPinDistance
+        context.coordinator.onSelectRoute = onSelectRoute
         context.coordinator.onSearchInVisibleRect = onSearchInVisibleRect
         context.coordinator.routingProfile = routingProfile
         context.coordinator.routeColorMode = routeColorMode
+        context.coordinator.toolState = toolState
+        context.coordinator.onBladeSplit = onBladeSplit
+        context.coordinator.syncTool(in: map, tool: editTool, cursor: toolCursor)
         context.coordinator.refresh()
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
@@ -2029,7 +2050,6 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.syncCameraRange(in: map, selection: cameraRangeSelection)
         context.coordinator.syncZoomReset(in: map, token: zoomResetToken)
         context.coordinator.syncHoverLocation(in: map, info: hoverInfo)
-        context.coordinator.syncPinnedLocation(in: map, distanceKm: pinnedDistanceKm)
         promoteRangeEndpointAnnotationViews(in: map)
     }
 
@@ -2041,9 +2061,12 @@ struct CourseEditMapView: NSViewRepresentable {
         var searchResultsBinding: Binding<[KakaoLocalResult]>
         var onSelectCue: (UUID) -> Void
         var onDeselectFocus: () -> Void
-        var onPinDistance: ((Double) -> Void)?
+        var onSelectRoute: ((Double) -> Void)?
         var onSearchInVisibleRect: (MKMapRect) -> Void
         var routingProfile: OSRMRouteProfile
+        var toolState: CourseEditToolState
+        var onBladeSplit: ((Double) -> Void)?
+        private var appliedTool: CourseEditTool = .selection
         var appliedMapStyle: AppliedMapStyle?
         var routeColorMode: RouteColorMode = .section
         weak var mapView: MKMapView?
@@ -2072,25 +2095,23 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 마우스가 움직일 때마다 다시 만들지 않도록 경로가 바뀔 때만 갱신한다.
         private var courseTrackPoints: [TrackPoint] = []
         private var courseSectionBreaks: Set<Int> = []
-        private var pinnedAnnotation: PinnedLocationAnnotation?
-        private var lastPinnedSignature: String = ""
-        /// refresh()로 annotation만 다시 그릴 때(같은 거리)는 카메라를 움직이지 않도록 별도로 기억한다.
-        private var lastRevealedPinnedKm: Double?
 
         init(draft: CourseEditorDraft, isCalculatingBinding: Binding<Bool>,
              searchResultsBinding: Binding<[KakaoLocalResult]>,
              routingProfile: OSRMRouteProfile,
+             toolState: CourseEditToolState,
              onSelectCue: @escaping (UUID) -> Void,
              onDeselectFocus: @escaping () -> Void,
-             onPinDistance: ((Double) -> Void)?,
+             onSelectRoute: ((Double) -> Void)?,
              onSearchInVisibleRect: @escaping (MKMapRect) -> Void) {
             self.draft = draft
             self.isCalculatingBinding = isCalculatingBinding
             self.searchResultsBinding = searchResultsBinding
             self.routingProfile = routingProfile
+            self.toolState = toolState
             self.onSelectCue = onSelectCue
             self.onDeselectFocus = onDeselectFocus
-            self.onPinDistance = onPinDistance
+            self.onSelectRoute = onSelectRoute
             self.onSearchInVisibleRect = onSearchInVisibleRect
         }
 
@@ -2174,12 +2195,9 @@ struct CourseEditMapView: NSViewRepresentable {
             lastFocusedCueID = nil
             // range overlay는 syncRangeSelection이 별도로 다시 만든다.
             lastRangeSignature = ""
-            // hover·고정 지점은 다음 sync에서 새 경로 기준으로 다시 놓는다.
+            // hover 지점은 다음 sync에서 새 경로 기준으로 다시 놓는다.
             if let hoverAnnotation { map.removeAnnotation(hoverAnnotation) }
             hoverAnnotation = nil
-            if let pinnedAnnotation { map.removeAnnotation(pinnedAnnotation) }
-            pinnedAnnotation = nil
-            lastPinnedSignature = ""
 
             if needsFitOnFirstLoad && draft.sections.contains(where: { !$0.isHidden && !$0.routePoints.isEmpty }) {
                 needsFitOnFirstLoad = false
@@ -2352,7 +2370,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
         /// 지도 위 마우스가 경로 가까이 오면 그 지점을 잡아 고도 그래프와 함께 표시한다.
         func handleMouseMoved(in map: HoverMapView, point: CGPoint) {
-            guard courseTrackPoints.count >= 2,
+            // 경로 모드는 경로에 붙지 않으므로 경로 위 지점도 잡지 않는다.
+            guard appliedTool != .route, courseTrackPoints.count >= 2,
                   let projection = nearestProjectionOnMap(
                       map, pts: courseTrackPoints, to: point, breakAfter: courseSectionBreaks
                   ),
@@ -2419,35 +2438,6 @@ struct CourseEditMapView: NSViewRepresentable {
             courseSectionBreaks = breaks
         }
 
-        func syncPinnedLocation(in map: MKMapView, distanceKm: Double?) {
-            let sig: String = distanceKm.map { String(format: "%.6f", $0) } ?? ""
-            guard sig != lastPinnedSignature else { return }
-            lastPinnedSignature = sig
-
-            if let existing = pinnedAnnotation {
-                map.removeAnnotation(existing)
-                pinnedAnnotation = nil
-            }
-            let shouldReveal = distanceKm != lastRevealedPinnedKm
-            lastRevealedPinnedKm = distanceKm
-
-            // 고도표는 코스 전체를 보여 주므로, 선택한 섹션이 아니어도 그 지점을 표시하고 카메라를 옮긴다.
-            guard let km = distanceKm,
-                  let info = routeHoverInfo(
-                      trackPoints: draft.allCourseTrackPoints, nearestToDistanceKm: km
-                  ) else { return }
-            let annotation = PinnedLocationAnnotation(
-                lat: info.lat, lon: info.lon,
-                distanceKm: info.distanceKm,
-                elevationMeters: info.elevationMeters
-            )
-            map.addAnnotation(annotation)
-            pinnedAnnotation = annotation
-            if shouldReveal {
-                revealCoordinateIfNeeded(annotation.coordinate, in: map)
-            }
-        }
-
         private func fitMap(map: MKMapView) {
             // 보이는 모든 섹션의 점을 포함하는 rect로 fit.
             let visibleSections = draft.sections.filter { !$0.isHidden }
@@ -2477,28 +2467,146 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
+        // MARK: 편집 도구
+
+        /// 도구가 바뀌면 커서·RoutePoint 드래그 가능 여부·hover 표시를 맞춘다.
+        func syncTool(in map: MKMapView, tool: CourseEditTool, cursor: NSCursor?) {
+            if let hover = map as? HoverMapView {
+                hover.setToolCursor(cursor)
+            }
+            // 줌 모드의 드래그는 영역 확대에 쓰므로 지도를 끌어 옮기지 않는다. 스페이스를 누르면 다시 옮긴다.
+            let zoomDrags = tool == .zoom && !toolState.isSpaceDown
+            if map.isScrollEnabled == zoomDrags { map.isScrollEnabled = !zoomDrags }
+            if zoomDragGesture?.isEnabled != zoomDrags {
+                zoomDragGesture?.isEnabled = zoomDrags
+                if !zoomDrags { zoomDragStart = nil }
+            }
+            guard tool != appliedTool else { return }
+            appliedTool = tool
+            for ann in map.annotations.compactMap({ $0 as? RoutePointAnnotation }) {
+                map.view(for: ann)?.isDraggable = tool.allowsRoutePointDrag
+            }
+            if tool == .route {
+                clearHover(in: map)
+            }
+        }
+
+        weak var zoomDragGesture: NSPanGestureRecognizer?
+        /// 줌 드래그를 시작할 때의 화면 범위와 기준 지점(시작 지점의 지도 좌표).
+        private var zoomDragStart: (rect: MKMapRect, anchor: MKMapPoint)?
+        /// 이만큼(pt) 가로로 끌면 배율이 두 배가 된다.
+        private static let zoomDragPointsPerDoubling: CGFloat = 120
+
+        /// 줌 모드 드래그: 시작 지점을 고정한 채 오른쪽으로 끌수록 확대, 왼쪽으로 끌수록 축소한다.
+        /// option을 누르고 있으면 방향이 반대다.
+        @objc func handleZoomDrag(_ gesture: NSPanGestureRecognizer) {
+            guard let map = mapView else { return }
+            switch gesture.state {
+            case .began:
+                let translation = gesture.translation(in: map)
+                let location = gesture.location(in: map)
+                let startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+                zoomDragStart = (
+                    rect: map.visibleMapRect,
+                    anchor: MKMapPoint(map.convert(startPoint, toCoordinateFrom: map))
+                )
+                applyZoomDrag(gesture, in: map)
+            case .changed:
+                applyZoomDrag(gesture, in: map)
+            default:
+                zoomDragStart = nil
+            }
+        }
+
+        private func applyZoomDrag(_ gesture: NSPanGestureRecognizer, in map: MKMapView) {
+            guard let (rect, anchor) = zoomDragStart, rect.width > 0, rect.height > 0 else { return }
+            var dx = gesture.translation(in: map).x
+            if toolState.isOptionDown { dx = -dx }
+            // 확대할수록 보이는 범위가 줄어든다.
+            let sizeFactor = pow(2, -Double(dx / Self.zoomDragPointsPerDoubling))
+            // 시작 지점이 화면에서 같은 자리에 머물도록 범위를 그 지점 기준으로 줄이고 늘린다.
+            let fx = (anchor.x - rect.minX) / rect.width
+            let fy = (anchor.y - rect.minY) / rect.height
+            let width = rect.width * sizeFactor
+            let height = rect.height * sizeFactor
+            map.setVisibleMapRect(
+                MKMapRect(x: anchor.x - fx * width, y: anchor.y - fy * height, width: width, height: height),
+                animated: false
+            )
+        }
+
+        func handleMouseButton(isDown: Bool) {
+            toolState.isPanning = isDown && toolState.isSpaceDown
+        }
+
+        /// 지도 중심과 클릭 지점의 가운데를 새 중심으로 삼아 한 단계(2배) 확대·축소한다.
+        private func zoomMap(_ map: MKMapView, at point: CGPoint, zoomIn: Bool) {
+            let rect = map.visibleMapRect
+            let click = MKMapPoint(map.convert(point, toCoordinateFrom: map))
+            let centerX = (rect.midX + click.x) / 2
+            let centerY = (rect.midY + click.y) / 2
+            let factor = zoomIn ? 0.5 : 2.0
+            let width = rect.width * factor
+            let height = rect.height * factor
+            map.setVisibleMapRect(
+                MKMapRect(x: centerX - width / 2, y: centerY - height / 2, width: width, height: height),
+                animated: true
+            )
+        }
+
+        /// 클릭 지점에서 가장 가까운 코스 위 지점의 코스 누적 거리(km). 경로에서 멀면 nil.
+        private func courseDistanceKm(at point: CGPoint, in map: MKMapView) -> Double? {
+            guard courseTrackPoints.count >= 2,
+                  let projection = nearestProjectionOnMap(
+                      map, pts: courseTrackPoints, to: point, breakAfter: courseSectionBreaks
+                  ),
+                  projection.screenDistance <= Self.hoverHitThreshold,
+                  let info = routeHoverInfo(
+                      trackPoints: courseTrackPoints,
+                      segmentStartIndex: projection.segmentStartIndex,
+                      fraction: projection.fraction
+                  ) else { return nil }
+            return info.distanceKm
+        }
+
         // MARK: 클릭 핸들러
 
         @objc func handleLeftClick(_ gesture: NSClickGestureRecognizer) {
             guard let map = mapView else { return }
             // 다른 앱에서 넘어오며 누른 클릭은 창 전환용이므로 지도를 편집하지 않는다.
             if (gesture as? ActivationAwareClickGestureRecognizer)?.isActivationClick == true { return }
+            // 스페이스를 누르고 있으면 화면 이동만 한다.
+            guard toolState.acceptsToolClicks else { return }
             let pt = gesture.location(in: map)
-            let coord = map.convert(pt, toCoordinateFrom: map)
 
-            // 가린 섹션은 맵에서 편집하지 않는다.
-            guard !draft.isSelectedSectionHidden else {
-                NSSound.beep()
-                return
+            switch toolState.tool {
+            case .zoom:
+                zoomMap(map, at: pt, zoomIn: !toolState.isOptionDown)
+            case .blade:
+                guard let km = courseDistanceKm(at: pt, in: map) else { return }
+                onBladeSplit?(km)
+            case .selection:
+                handleSelectionClick(at: pt, in: map)
+            case .route:
+                handleRouteClick(at: pt, in: map)
             }
+        }
 
+        /// RoutePoint 핸들 위 클릭인지. 핸들은 MKMapView가 드래그로 처리하므로 클릭을 무시한다.
+        private func hitsRoutePoint(_ pt: CGPoint, in map: MKMapView) -> Bool {
+            let hitRadius: CGFloat = 20
+            return map.annotations.compactMap({ $0 as? RoutePointAnnotation }).contains { ann in
+                let annPt = map.convert(ann.coordinate, toPointTo: map)
+                return abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius
+            }
+        }
+
+        /// 선택 모드: 큐·검색 결과·고정 지점 위 클릭은 그쪽에 맡기고, 경로 위 클릭은 지점을 고정한다.
+        /// 빈 곳을 클릭하면 큐 선택만 푼다(경로를 만들지 않는다).
+        private func handleSelectionClick(at pt: CGPoint, in map: MKMapView) {
             let hitRadius: CGFloat = 20
 
-            // RoutePoint 위 클릭 → 무시 (드래그/MKMapView가 처리)
-            for ann in map.annotations.compactMap({ $0 as? RoutePointAnnotation }) {
-                let annPt = map.convert(ann.coordinate, toPointTo: map)
-                if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius { return }
-            }
+            if hitsRoutePoint(pt, in: map) { return }
 
             // CuePoint annotation 위 클릭 → 선택만 (RoutePoint 추가 안 함)
             for ann in map.annotations.compactMap({ $0 as? CuePointAnnotation }) {
@@ -2515,28 +2623,27 @@ struct CourseEditMapView: NSViewRepresentable {
                 if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius { return }
             }
 
-            // 임시 pin annotation 위 클릭 → 콜아웃 처리에 위임
-            for ann in map.annotations.compactMap({ $0 as? PinnedLocationAnnotation }) {
-                let annPt = map.convert(ann.coordinate, toPointTo: map)
-                if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius { return }
-            }
-
-            // 경로(트랙) 위 클릭 → pin 설정 (RoutePoint 추가하지 않음)
-            let allPts = draftAllTrackPoints()
-            if let onPinDistance,
-               allPts.count >= 2,
-               let projection = nearestProjectionOnMap(map, pts: allPts, to: pt),
-               projection.screenDistance <= 10,
-               let info = routeHoverInfo(
-                    trackPoints: allPts,
-                    segmentStartIndex: projection.segmentStartIndex,
-                    fraction: projection.fraction
-               ) {
-                onPinDistance(info.distanceKm)
+            // 경로(트랙) 위 클릭 → 그 섹션을 고른다 (RoutePoint 추가하지 않음).
+            // 선택하지 않은 섹션의 경로도 누를 수 있게 보이는 모든 섹션에서 찾는다.
+            if let onSelectRoute, let courseKm = courseDistanceKm(at: pt, in: map) {
+                onSelectRoute(courseKm)
                 return
             }
 
-            // 빈 영역 → 큐 포커스 해제 + RoutePoint 추가
+            // 빈 영역 → 큐 포커스 해제
+            onDeselectFocus()
+        }
+
+        /// 경로 모드: 경로에 붙지 않고 클릭한 자리에 RoutePoint를 더해 경로를 잇는다.
+        private func handleRouteClick(at pt: CGPoint, in map: MKMapView) {
+            // 가린 섹션은 맵에서 편집하지 않는다.
+            guard !draft.isSelectedSectionHidden else {
+                NSSound.beep()
+                return
+            }
+            if hitsRoutePoint(pt, in: map) { return }
+
+            let coord = map.convert(pt, toCoordinateFrom: map)
             onDeselectFocus()
 
             let newRP = CourseRoutePoint(lat: coord.latitude, lon: coord.longitude)
@@ -2807,7 +2914,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 let v = MKAnnotationView(annotation: annotation, reuseIdentifier: "routePoint")
                 v.image = RoutePointAnnotation.image(for: rp.routeIndex + 1)
                 v.centerOffset = .zero
-                v.isDraggable = true
+                v.isDraggable = appliedTool.allowsRoutePointDrag
                 v.canShowCallout = false
                 return v
             }
@@ -2858,22 +2965,10 @@ struct CourseEditMapView: NSViewRepresentable {
                 view.zPriority = .max
                 return view
             }
-            if annotation is PinnedLocationAnnotation {
-                let identifier = "pinnedLocation"
-                let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
-                view.annotation = annotation
-                view.image = Self.pinnedDotImage
-                view.displayPriority = .required
-                view.canShowCallout = true
-                view.zPriority = .max
-                return view
-            }
             return nil
         }
 
         private static let hoverDotImage: NSImage = makeHoverDotImage()
-        private static let pinnedDotImage: NSImage = makePinnedDotImage()
 
         func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView,
                      didChange newState: MKAnnotationView.DragState,

@@ -34,6 +34,12 @@ struct ElevationChartView: View {
     var onBackgroundClick: (() -> Void)? = nil
     /// 비포장 구간(km). 이 구간의 고도 선은 점선으로 긋는다.
     var unpavedRangesKm: [ClosedRange<Double>] = []
+    /// 섹션별로 칠할 거리 구간(km)과 색. 비어 있지 않으면 `selectedElevationRangeKm` 대신 이 색으로 칠한다.
+    var sectionBands: [ElevationSectionBand] = []
+    /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
+    var onTapDistance: ((Double) -> Void)? = nil
+    /// 편집 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
+    var toolState: CourseEditToolState? = nil
 
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
@@ -47,6 +53,26 @@ struct ElevationChartView: View {
     @State private var pendingRangeScroll: ChartRangeSelection?
     /// 실제로 레이아웃된 차트 콘텐츠 폭.
     @State private var laidOutContentWidth: CGFloat = 0
+    /// 현재 가로 스크롤 위치(x 오프셋).
+    @State private var scrollOffsetX: CGFloat = 0
+    /// 새 배율로 레이아웃이 끝난 뒤 옮길 가로 스크롤 위치(줌 도구 클릭).
+    @State private var pendingScrollX: CGFloat?
+    /// 스페이스+드래그를 시작할 때의 스크롤 위치.
+    @State private var panStartOffsetX: CGFloat?
+    /// 줌 도구로 드래그를 시작할 때의 배율과 기준 지점.
+    @State private var zoomScrubStart: ZoomScrubStart?
+    /// 스크롤 뷰의 전역 x 좌표. 전역 좌표 드래그 위치를 화면 안 위치로 바꿀 때 쓴다.
+    @State private var scrollViewGlobalMinX: CGFloat = 0
+
+    private struct ZoomScrubStart {
+        let scale: CGFloat
+        /// 기준 지점이 콘텐츠 폭에서 차지하는 비율(0~1).
+        let anchorRatio: CGFloat
+        /// 기준 지점의 화면(보이는 영역) 안 x 위치.
+        let screenX: CGFloat
+    }
+    /// 이만큼(pt) 가로로 끌면 배율이 두 배가 된다.
+    private let zoomScrubPointsPerDoubling: CGFloat = 120
 
     /// Canvas 매 프레임 elevPts/Path 재계산을 피하기 위한 캐시.
     /// SwiftUI View struct 는 매번 재생성되지만, @State 로 참조 타입을 들고 있으면
@@ -194,6 +220,7 @@ struct ElevationChartView: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                             laidOutContentWidth = width
                             applyPendingRangeScroll()
+                            applyPendingScrollX()
                         }
                         .onContinuousHover { phase in
                             switch phase {
@@ -221,6 +248,13 @@ struct ElevationChartView: View {
                         .background(
                             WheelZoomView { delta in applyZoom(delta: delta) }
                         )
+                        .simultaneousGesture(
+                            // 스페이스를 누른 채 드래그하면 그래프를 가로로 옮기고, 줌 도구로 드래그하면 확대·축소한다.
+                            // 스크롤·확대하면 콘텐츠 좌표가 따라 움직이므로 전역 좌표로 이동량을 잰다.
+                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { value in handlePanChanged(value: value) }
+                                .onEnded { _ in handlePanEnded() }
+                        )
                         .overlay(
                             RightClickCatcher(onRightClick: {
                                 guard let info = hoverInfo, onAddCueAtHover != nil else { return }
@@ -229,6 +263,17 @@ struct ElevationChartView: View {
                         )
                     }
                     .scrollPosition($scrollPosition)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { x in
+                        scrollViewGlobalMinX = x
+                    }
+                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }) { _, x in
+                        scrollOffsetX = x
+                    }
+                    .overlay {
+                        if let toolState {
+                            EditToolCursorArea(cursor: toolState.cursor)
+                        }
+                    }
                     .onChange(of: focusedDistanceKm) { _, km in
                         guard let km, totalKm > 0 else { return }
                         let bucket = scrollAnchorBucket(forKm: km)
@@ -372,7 +417,12 @@ struct ElevationChartView: View {
               totalKm > 0, viewWidth > 0 else { return }
         if let old, !old.isDragging,
            old.lowerKm == new.lowerKm, old.upperKm == new.upperKm { return }
+        zoomToKmRange(new)
+    }
 
+    /// 거리 구간이 차트 폭을 꽉 채우도록 확대한 뒤 그 구간으로 스크롤한다.
+    private func zoomToKmRange(_ new: ChartRangeSelection) {
+        guard new.lengthKm > 0, totalKm > 0, viewWidth > 0 else { return }
         let fitScale = viewWidth / (CGFloat(new.lengthKm) * minPixelsPerKm)
         let newScale = clamped(fitScale)
         let newContentWidth = max(viewWidth, naturalWidth * newScale)
@@ -568,7 +618,23 @@ struct ElevationChartView: View {
             }
         }
 
-        if selectedElevationRangeKm == nil {
+        if !sectionBands.isEmpty {
+            // 섹션마다 그 색으로 칠한다. 고른 섹션은 진하게, 나머지는 옅게 칠한다.
+            for band in sectionBands where band.rangeKm.upperBound > band.rangeKm.lowerBound {
+                let x1 = min(max(xPos(band.rangeKm.lowerBound), 0), size.width)
+                let x2 = min(max(xPos(band.rangeKm.upperBound), 0), size.width)
+                let clipRect = CGRect(x: min(x1, x2), y: 0, width: abs(x2 - x1), height: size.height)
+                ctx.drawLayer { bandContext in
+                    bandContext.clip(to: Path(clipRect))
+                    drawElevation(
+                        in: bandContext,
+                        fillTop: band.color.opacity(band.isSelected ? 0.55 : 0.25),
+                        fillBottom: band.color.opacity(band.isSelected ? 0.12 : 0.05),
+                        stroke: band.color.opacity(band.isSelected ? 1 : 0.55)
+                    )
+                }
+            }
+        } else if selectedElevationRangeKm == nil {
             drawElevation(
                 in: ctx,
                 fillTop: Color.orange.opacity(0.55),
@@ -585,7 +651,7 @@ struct ElevationChartView: View {
             )
         }
 
-        if let selectedElevationRangeKm,
+        if sectionBands.isEmpty, let selectedElevationRangeKm,
            selectedElevationRangeKm.upperBound > selectedElevationRangeKm.lowerBound {
             let x1 = min(max(xPos(selectedElevationRangeKm.lowerBound), 0), size.width)
             let x2 = min(max(xPos(selectedElevationRangeKm.upperBound), 0), size.width)
@@ -995,8 +1061,15 @@ struct ElevationChartView: View {
         return Double(clampedX / contentWidth) * totalKm
     }
 
+    /// 구간 드래그 선택을 받을지. 블레이드·줌 도구이거나 스페이스로 화면을 옮기는 중이면 받지 않는다.
+    private var acceptsRangeDrag: Bool {
+        guard let toolState else { return true }
+        guard !toolState.isSpaceDown, panStartOffsetX == nil else { return false }
+        return toolState.tool == .selection || toolState.tool == .route
+    }
+
     private func handleRangeDragChanged(value: DragGesture.Value, contentWidth: CGFloat) {
-        guard let binding = rangeSelection else { return }
+        guard acceptsRangeDrag, let binding = rangeSelection else { return }
         let startKm = kmAtX(value.startLocation.x, contentWidth: contentWidth)
         let endKm = kmAtX(value.location.x, contentWidth: contentWidth)
         binding.wrappedValue = ChartRangeSelection(
@@ -1009,7 +1082,7 @@ struct ElevationChartView: View {
     }
 
     private func handleRangeDragEnded(value: DragGesture.Value, contentWidth: CGFloat) {
-        guard let binding = rangeSelection else { return }
+        guard acceptsRangeDrag, let binding = rangeSelection else { return }
         let startKm = kmAtX(value.startLocation.x, contentWidth: contentWidth)
         let endKm = kmAtX(value.location.x, contentWidth: contentWidth)
         // 너무 짧은 드래그(거의 클릭)는 셀렉션 무시
@@ -1026,7 +1099,99 @@ struct ElevationChartView: View {
         )
     }
 
+    private func handlePanChanged(value: DragGesture.Value) {
+        guard let toolState else { return }
+        if zoomScrubStart != nil || (panStartOffsetX == nil && toolState.tool == .zoom && !toolState.isSpaceDown) {
+            handleZoomScrub(value: value, toolState: toolState)
+            return
+        }
+        if panStartOffsetX == nil {
+            guard toolState.isSpaceDown else { return }
+            panStartOffsetX = scrollOffsetX
+            toolState.isPanning = true
+        }
+        guard let start = panStartOffsetX else { return }
+        let maxOffset = max(0, laidOutContentWidth - viewWidth)
+        scrollPosition.scrollTo(x: min(max(start - value.translation.width, 0), maxOffset))
+    }
+
+    /// 줌 도구 드래그: 시작 지점을 고정한 채 오른쪽으로 끌수록 확대, 왼쪽으로 끌수록 축소한다.
+    /// option을 누르고 있으면 방향이 반대다.
+    private func handleZoomScrub(value: DragGesture.Value, toolState: CourseEditToolState) {
+        if zoomScrubStart == nil {
+            guard laidOutContentWidth > 0, viewWidth > 0 else { return }
+            let screenX = min(max(value.startLocation.x - scrollViewGlobalMinX, 0), viewWidth)
+            zoomScrubStart = ZoomScrubStart(
+                scale: scale,
+                anchorRatio: (scrollOffsetX + screenX) / laidOutContentWidth,
+                screenX: screenX
+            )
+        }
+        guard let start = zoomScrubStart else { return }
+        var dx = value.translation.width
+        if toolState.isOptionDown { dx = -dx }
+        let newScale = clamped(start.scale * pow(2, dx / zoomScrubPointsPerDoubling))
+        let newContentWidth = max(viewWidth, naturalWidth * newScale)
+        pendingScrollX = start.anchorRatio * newContentWidth - start.screenX
+        scale = newScale
+        lastScale = newScale
+        if abs(newContentWidth - laidOutContentWidth) < 0.5 {
+            applyPendingScrollX()
+        }
+    }
+
+    private func handlePanEnded() {
+        zoomScrubStart = nil
+        guard panStartOffsetX != nil else { return }
+        panStartOffsetX = nil
+        toolState?.isPanning = false
+    }
+
+    /// 보이는 영역의 가운데와 클릭 지점의 가운데를 새 가운데로 삼아 한 단계 확대·축소한다.
+    private func zoomStep(atX x: CGFloat, contentWidth: CGFloat, zoomIn: Bool) {
+        guard viewWidth > 0, contentWidth > 0 else { return }
+        let newScale = clamped(scale * (zoomIn ? scaleStep : 1 / scaleStep))
+        guard abs(newScale - scale) > 0.000_1 else {
+            NSSound.beep()
+            return
+        }
+        let anchorX = (scrollOffsetX + viewWidth / 2 + x) / 2
+        let ratio = anchorX / contentWidth
+        let newContentWidth = max(viewWidth, naturalWidth * newScale)
+        pendingScrollX = ratio * newContentWidth - viewWidth / 2
+        scale = newScale
+        lastScale = newScale
+        if abs(newContentWidth - laidOutContentWidth) < 0.5 {
+            applyPendingScrollX()
+        }
+    }
+
+    private func applyPendingScrollX() {
+        guard let x = pendingScrollX, laidOutContentWidth > 0 else { return }
+        pendingScrollX = nil
+        let maxOffset = max(0, laidOutContentWidth - viewWidth)
+        scrollPosition.scrollTo(x: min(max(x, 0), maxOffset))
+    }
+
     private func handleTap(location: CGPoint, contentWidth: CGFloat) {
+        if let toolState {
+            // 스페이스를 누르고 있으면 화면 이동만 한다.
+            guard toolState.acceptsToolClicks else { return }
+            switch toolState.tool {
+            case .blade:
+                guard !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 else { return }
+                onSplitSectionAtHover?(kmAtX(location.x, contentWidth: contentWidth))
+                return
+            case .zoom:
+                zoomStep(atX: location.x, contentWidth: contentWidth, zoomIn: !toolState.isOptionDown)
+                return
+            case .selection, .route:
+                break
+            }
+        }
+        if let onTapDistance, !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 {
+            onTapDistance(kmAtX(location.x, contentWidth: contentWidth))
+        }
         if pinnedDistanceKm != nil, !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 {
             let km = kmAtX(location.x, contentWidth: contentWidth)
             pinnedDistanceKm?.wrappedValue = km
@@ -1284,6 +1449,13 @@ private struct CustomScalePopover: View {
 }
 
 // MARK: - ElevationMarker
+
+/// 고도 그래프에서 한 섹션을 칠할 거리 구간(km)과 색.
+struct ElevationSectionBand: Equatable {
+    let rangeKm: ClosedRange<Double>
+    let color: Color
+    let isSelected: Bool
+}
 
 struct ElevationMarker: Identifiable, Equatable {
     var id: String

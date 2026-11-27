@@ -2472,6 +2472,7 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 도구가 바뀌면 커서·RoutePoint 드래그 가능 여부·hover 표시를 맞춘다.
         func syncTool(in map: MKMapView, tool: CourseEditTool, cursor: NSCursor?) {
             if let hover = map as? HoverMapView {
+                toolState.registerCursorHost(hover)
                 hover.setToolCursor(cursor)
             }
             // 줌 모드의 드래그는 영역 확대에 쓰므로 지도를 끌어 옮기지 않는다. 스페이스를 누르면 다시 옮긴다.

@@ -178,7 +178,9 @@ final class HoverMapView: MKMapView {
         }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+            // cursorUpdate: AppKit이 화면을 그릴 때마다 커서를 다시 정할 때 이 뷰에 묻게 한다.
+            // 없으면 바깥 SwiftUI NSHostingView가 받아 도구 커서를 화살표로 되돌린다.
+            options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
             owner: self,
             userInfo: nil
         )

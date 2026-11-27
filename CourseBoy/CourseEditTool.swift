@@ -109,6 +109,68 @@ final class CourseEditToolState {
         isSpaceDown = false
         isPanning = false
     }
+
+    /// 도구 커서를 보이는 뷰(지도, 고도 그래프). 마우스가 움직이지 않을 때 커서를 직접 바꾸려고 둔다.
+    @ObservationIgnored private let cursorHosts = NSHashTable<NSView>.weakObjects()
+
+    func registerCursorHost(_ view: NSView) {
+        cursorHosts.add(view)
+    }
+
+    /// 마우스가 도구 커서를 쓰는 뷰 위에 있으면 지금 커서로 바꾼다.
+    /// 단축키로 도구를 바꾸면 마우스 이벤트가 없어 커서가 그대로 남으므로 키 이벤트 뒤에 부른다.
+    func applyCursorUnderMouse() {
+        for view in cursorHosts.allObjects {
+            guard let window = view.window, window.isKeyWindow, !view.isHiddenOrHasHiddenAncestor else { continue }
+            let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if view.visibleRect.contains(point) {
+                (cursor ?? .arrow).set()
+                return
+            }
+        }
+    }
+}
+
+/// 고도 그래프처럼 SwiftUI로 그린 영역 위에 도구 커서를 보이는 투명 뷰. 클릭은 받지 않는다.
+///
+/// AppKit은 화면을 그릴 때마다 마우스 아래 커서를 다시 정하며, 이때 cursorUpdate 추적 영역을 가진
+/// 가장 안쪽 뷰에 묻는다. 이 뷰가 없으면 SwiftUI NSHostingView가 받아 화살표로 되돌리므로,
+/// 마우스를 움직이지 않으면 단축키로 바꾼 도구 커서가 곧바로 사라진다.
+struct EditToolCursorHost: NSViewRepresentable {
+    var state: CourseEditToolState
+
+    func makeNSView(context: Context) -> HostView {
+        let view = HostView()
+        view.state = state
+        state.registerCursorHost(view)
+        return view
+    }
+
+    func updateNSView(_ view: HostView, context: Context) {
+        view.state = state
+        state.registerCursorHost(view)
+    }
+
+    final class HostView: NSView {
+        weak var state: CourseEditToolState?
+        private var cursorArea: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            if let cursorArea { removeTrackingArea(cursorArea) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            cursorArea = area
+            super.updateTrackingAreas()
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            (state?.cursor ?? .arrow).set()
+        }
+    }
 }
 
 /// 편집 창이 키 창일 때 도구 단축키(S·B·Z·R)와 option·스페이스를 가로챈다.
@@ -122,7 +184,16 @@ final class CourseEditKeyMonitor {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
             MainActor.assumeIsolated {
-                Self.handle(event, state: state, window: window())
+                let editWindow = window()
+                let cursorBefore = state.cursor
+                let result = Self.handle(event, state: state, window: editWindow)
+                // 키로 커서가 바뀌었거나 도구 커서를 쓰는 중이면, 이벤트 처리와 커서 영역 재계산이
+                // 끝난 뒤 마우스 아래 커서를 다시 맞춘다. 마우스를 움직이지 않아도 바로 보이게 한다.
+                if let editWindow, event.window === editWindow,
+                   state.cursor != nil || state.cursor !== cursorBefore {
+                    DispatchQueue.main.async { state.applyCursorUnderMouse() }
+                }
+                return result
             }
         }
         resignObserver = NotificationCenter.default.addObserver(

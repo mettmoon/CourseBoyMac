@@ -276,6 +276,9 @@ struct ElevationChartView: View {
                         )
                     }
                     .scrollPosition($scrollPosition)
+                    .overlay {
+                        if let toolState { EditToolCursorHost(state: toolState) }
+                    }
                     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { x in
                         scrollViewGlobalMinX = x
                     }

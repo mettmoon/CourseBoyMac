@@ -822,7 +822,6 @@ private struct CourseEditorCuesheetSidebar: View {
     @State private var showAddSheet = false
     @State private var newName = ""
     @State private var newType = "Straight"
-    @State private var showDeleteSectionConfirm = false
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
@@ -932,20 +931,6 @@ private struct CourseEditorCuesheetSidebar: View {
                 onCancel: { sectionImportCandidates = nil }
             )
         }
-        .confirmationDialog(
-            "선택한 섹션을 삭제하시겠습니까?",
-            isPresented: $showDeleteSectionConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("섹션 삭제", role: .destructive) {
-                draft.deleteSelectedSection()
-                pinnedDistanceKm = nil
-            }
-            Button("취소", role: .cancel) {}
-        } message: {
-            let section = draft.sections[draft.selectedSectionIndex]
-            Text("경로 \(formatRouteDistance(section.distanceKm))와 큐시트 \(section.cuePoints.count)개가 함께 삭제됩니다.")
-        }
     }
 
     /// csb·tcx·gpx 파일을 골라 그 안의 섹션을 넣는다. 섹션이 하나면 바로 넣고, 여러 개면 고르게 한다.
@@ -976,6 +961,12 @@ private struct CourseEditorCuesheetSidebar: View {
         } catch {
             showSectionImportError("파일에서 섹션을 불러올 수 없습니다.", detail: error.localizedDescription)
         }
+    }
+
+    /// 확인 없이 바로 지운다. 실행 취소(⌘Z)로 되돌릴 수 있다.
+    private func deleteSelectedSection() {
+        draft.deleteSelectedSection()
+        pinnedDistanceKm = nil
     }
 
     private func insertImportedSections(_ sections: [CourseSection]) {
@@ -1029,7 +1020,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     Divider()
 
                     Button(role: .destructive) {
-                        showDeleteSectionConfirm = true
+                        deleteSelectedSection()
                     } label: {
                         Label("섹션 삭제", systemImage: "trash")
                     }
@@ -1239,7 +1230,7 @@ private struct CourseEditorCuesheetSidebar: View {
 
         Button(role: .destructive) {
             draft.selectSection(section.id)
-            showDeleteSectionConfirm = true
+            deleteSelectedSection()
         } label: {
             Label("삭제", systemImage: "trash")
         }

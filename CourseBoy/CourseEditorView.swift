@@ -525,7 +525,7 @@ struct CourseEditorView: View {
         nameField.placeholderString = "이름"
         let typePopup = NSPopUpButton()
         for t in cuePointTypes { typePopup.addItem(withTitle: t.label) }
-        typePopup.selectItem(withTitle: cuePointLabel(for: "Straight"))
+        typePopup.selectItem(withTitle: cuePointLabel(for: "Generic"))
         stack.addArrangedSubview(nameField)
         stack.addArrangedSubview(typePopup)
         alert.accessoryView = stack
@@ -533,7 +533,7 @@ struct CourseEditorView: View {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         let selectedLabel = typePopup.titleOfSelectedItem ?? ""
-        let selectedValue = cuePointTypes.first { $0.label == selectedLabel }?.value ?? "Straight"
+        let selectedValue = cuePointTypes.first { $0.label == selectedLabel }?.value ?? "Generic"
         let cue = CourseCuePoint(
             lat: snap.lat, lon: snap.lon,
             name: nameField.stringValue,
@@ -853,7 +853,7 @@ private struct CourseEditorCuesheetSidebar: View {
 
     @State private var showAddSheet = false
     @State private var newName = ""
-    @State private var newType = "Straight"
+    @State private var newType = "Generic"
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
@@ -945,11 +945,11 @@ private struct CourseEditorCuesheetSidebar: View {
                                             pointType: newType, notes: "", distanceMeters: 0)
                     draft.appendCuePoint(cue)
                     showAddSheet = false
-                    newName = ""; newType = "Straight"
+                    newName = ""; newType = "Generic"
                 },
                 onCancel: {
                     showAddSheet = false
-                    newName = ""; newType = "Straight"
+                    newName = ""; newType = "Generic"
                 }
             )
         }
@@ -2889,7 +2889,7 @@ struct CourseEditMapView: NSViewRepresentable {
             nameField.placeholderString = "이름"
             let typePopup = NSPopUpButton()
             for t in cuePointTypes { typePopup.addItem(withTitle: t.label) }
-            typePopup.selectItem(withTitle: cuePointLabel(for: "Straight"))
+            typePopup.selectItem(withTitle: cuePointLabel(for: "Generic"))
             stack.addArrangedSubview(nameField)
             stack.addArrangedSubview(typePopup)
             alert.accessoryView = stack
@@ -2897,7 +2897,7 @@ struct CourseEditMapView: NSViewRepresentable {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
 
             let selectedLabel = typePopup.titleOfSelectedItem ?? ""
-            let selectedValue = cuePointTypes.first { $0.label == selectedLabel }?.value ?? "Straight"
+            let selectedValue = cuePointTypes.first { $0.label == selectedLabel }?.value ?? "Generic"
             let cue = CourseCuePoint(lat: info.snapLat, lon: info.snapLon,
                                      name: nameField.stringValue,
                                      pointType: selectedValue,

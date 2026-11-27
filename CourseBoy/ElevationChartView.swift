@@ -225,6 +225,7 @@ struct ElevationChartView: View {
                                       selectedElevationRangeKm: selectedElevationRangeKm)
                         }
                         .frame(width: contentWidth, height: stripH + chartBodyHeight + axisLabelHeight)
+                        .pointerStyle(toolState?.pointerStyle)
                         .overlay(alignment: .leading) {
                             // 가로 스크롤 자동이동용 invisible anchors
                             scrollAnchors(contentWidth: contentWidth)
@@ -280,11 +281,6 @@ struct ElevationChartView: View {
                     }
                     .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }) { _, x in
                         scrollOffsetX = x
-                    }
-                    .overlay {
-                        if let toolState {
-                            EditToolCursorArea(cursor: toolState.cursor)
-                        }
                     }
                     .onChange(of: focusedDistanceKm) { _, km in
                         guard let km, totalKm > 0 else { return }

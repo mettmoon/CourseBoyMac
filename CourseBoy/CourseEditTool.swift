@@ -89,6 +89,18 @@ final class CourseEditToolState {
         }
     }
 
+    /// SwiftUI 뷰(고도 그래프) 위에 보일 포인터. `cursor`와 같은 모양이며 nil이면 기본 화살표.
+    /// SwiftUI ScrollView 안에서는 NSView 커서 사각형이 먹히지 않아 pointerStyle로 바꾼다.
+    var pointerStyle: PointerStyle? {
+        if isSpaceDown { return isPanning ? .grabActive : .grabIdle }
+        guard let cursor else { return nil }
+        let size = cursor.image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        return .image(Image(nsImage: cursor.image),
+                      hotSpot: UnitPoint(x: cursor.hotSpot.x / size.width,
+                                         y: cursor.hotSpot.y / size.height))
+    }
+
     /// 클릭으로 도구 동작을 해도 되는지. 스페이스를 누르고 있으면 화면 이동만 한다.
     var acceptsToolClicks: Bool { !isSpaceDown }
 
@@ -195,32 +207,6 @@ enum EditToolCursors {
             return true
         }
         return NSCursor(image: image, hotSpot: CGPoint(x: side * hotSpot.x, y: side * hotSpot.y))
-    }
-}
-
-/// 덮은 영역 위에서 커서를 바꾸는 투명 뷰. 클릭은 받지 않는다.
-struct EditToolCursorArea: NSViewRepresentable {
-    var cursor: NSCursor?
-
-    func makeNSView(context: Context) -> CursorView { CursorView() }
-
-    func updateNSView(_ view: CursorView, context: Context) {
-        guard view.cursor !== cursor else { return }
-        view.cursor = cursor
-        view.window?.invalidateCursorRects(for: view)
-        // 이미 영역 위에 있으면 커서 사각형이 다시 계산될 때까지 기다리지 않고 바로 바꾼다.
-        if let window = view.window {
-            let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            if view.bounds.contains(point) { (cursor ?? .arrow).set() }
-        }
-    }
-
-    final class CursorView: NSView {
-        var cursor: NSCursor?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func resetCursorRects() {
-            if let cursor { addCursorRect(bounds, cursor: cursor) }
-        }
     }
 }
 

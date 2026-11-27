@@ -1894,6 +1894,48 @@ private struct CourseEditorCueInspectorView: View {
 
 // MARK: - CourseEditMapView
 
+/// 앱이 비활성일 때 눌러서 앱을 활성화시킨 클릭인지 알려 주는 클릭 인식기.
+/// 창 전환만 하려던 클릭으로 지도가 편집되지 않게 할 때 쓴다.
+final class ActivationAwareClickGestureRecognizer: NSClickGestureRecognizer {
+    private var mouseDownTimestamp: TimeInterval = .infinity
+
+    override init(target: Any?, action: Selector?) {
+        AppActivationClock.start()
+        super.init(target: target, action: action)
+    }
+
+    required init?(coder: NSCoder) {
+        AppActivationClock.start()
+        super.init(coder: coder)
+    }
+
+    /// 인식한 클릭이 앱 활성화보다 먼저 눌린 클릭인지. 액션 안에서 읽는다.
+    var isActivationClick: Bool {
+        mouseDownTimestamp <= AppActivationClock.lastActivationUptime
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownTimestamp = event.timestamp
+        super.mouseDown(with: event)
+    }
+}
+
+/// 앱이 마지막으로 활성화된 시각(시스템 가동 시간 기준, `NSEvent.timestamp`와 같은 시계)을 기록한다.
+private enum AppActivationClock {
+    private(set) static var lastActivationUptime: TimeInterval = 0
+    private static var observer: NSObjectProtocol?
+
+    static func start() {
+        guard observer == nil else { return }
+        // queue 를 nil 로 두어 알림을 보낸 시점에 바로 기록한다.
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { _ in
+            lastActivationUptime = ProcessInfo.processInfo.systemUptime
+        }
+    }
+}
+
 struct CourseEditMapView: NSViewRepresentable {
     var draft: CourseEditorDraft
     @Binding var isCalculating: Bool
@@ -1965,8 +2007,8 @@ struct CourseEditMapView: NSViewRepresentable {
         rightClick.buttonMask = 2
         map.addGestureRecognizer(rightClick)
 
-        let leftClick = NSClickGestureRecognizer(target: context.coordinator,
-                                                  action: #selector(Coordinator.handleLeftClick(_:)))
+        let leftClick = ActivationAwareClickGestureRecognizer(target: context.coordinator,
+                                                               action: #selector(Coordinator.handleLeftClick(_:)))
         leftClick.buttonMask = 1
         map.addGestureRecognizer(leftClick)
 
@@ -2448,6 +2490,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
         @objc func handleLeftClick(_ gesture: NSClickGestureRecognizer) {
             guard let map = mapView else { return }
+            // 다른 앱에서 넘어오며 누른 클릭은 창 전환용이므로 지도를 편집하지 않는다.
+            if (gesture as? ActivationAwareClickGestureRecognizer)?.isActivationClick == true { return }
             let pt = gesture.location(in: map)
             let coord = map.convert(pt, toCoordinateFrom: map)
 

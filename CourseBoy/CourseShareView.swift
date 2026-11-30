@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import CourseBoyKit
+import CourseBoyMapFile
 
 @MainActor
 final class CourseShareViewModel: ObservableObject {
-    let snapshot: CourseShareSnapshot
+    private(set) var snapshot: CourseShareSnapshot
+    /// 노면 정보 상태. 노면 소스를 고르지 않았으면 nil.
+    @Published private(set) var surfaceStatus: CourseSurfaceStatus?
 
     @Published var options: CourseShareOptions
     @Published private(set) var previewImage: NSImage?
@@ -14,6 +18,7 @@ final class CourseShareViewModel: ObservableObject {
     @Published private(set) var successMessage: String?
 
     private var previewTask: Task<Void, Never>?
+    private var surfaceTask: Task<Void, Never>?
 
     init(course: CourseRecord) {
         let snapshot = CourseShareSnapshot(course: course)
@@ -22,11 +27,41 @@ final class CourseShareViewModel: ObservableObject {
         if !snapshot.hasElevation {
             options.outputMode = .mapOnly
         }
+        // 보기 화면 지도 메뉴에서 고른 경로 색으로 시작한다. 여기서 바꿔도 보기 화면 설정은 그대로 둔다.
+        if let raw = UserDefaults.standard.string(forKey: RouteColorMode.storageKey),
+           let mode = RouteColorMode(rawValue: raw) {
+            options.routeColorMode = mode
+        }
         self.options = options
+        loadSurface(course.allTrackPoints)
     }
 
     deinit {
         previewTask?.cancel()
+        surfaceTask?.cancel()
+    }
+
+    var hasSurface: Bool {
+        snapshot.surfaceAnalysis != nil
+    }
+
+    var hasMultipleSections: Bool {
+        snapshot.sectionTrackPoints.count > 1
+    }
+
+    /// 노면 소스가 있으면 코스의 노면을 구하고, 구하면 미리보기를 다시 그린다.
+    private func loadSurface(_ trackPoints: [TrackPoint]) {
+        guard MapFileStore.shared.surfaceSource != nil, trackPoints.count >= 2 else { return }
+        surfaceStatus = .loading
+        surfaceTask = Task { [weak self] in
+            let status = await MapFileStore.shared.surfaceStatus(for: trackPoints)
+            guard !Task.isCancelled, let self else { return }
+            surfaceStatus = status
+            snapshot.surfaceAnalysis = status?.analysis
+            if snapshot.surfaceAnalysis != nil {
+                schedulePreview()
+            }
+        }
     }
 
     var canExport: Bool {
@@ -227,6 +262,12 @@ struct CourseShareView: View {
                         .disabled(model.options.usesTransparentBackground)
                     }
 
+                    Picker("경로 색", selection: routeColorSelection) {
+                        ForEach(RouteColorMode.options(hasSurface: model.hasSurface)) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("경로 두께")
@@ -272,6 +313,26 @@ struct CourseShareView: View {
                         "웨이포인트 표시",
                         isOn: $model.options.showsElevationWaypoints
                     )
+                    if model.hasSurface {
+                        Toggle(
+                            "노면 표시 (비포장 점선)",
+                            isOn: $model.options.showsElevationSurface
+                        )
+                    } else if model.surfaceStatus == .loading {
+                        LabeledContent("노면 표시") {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("노면 정보 확인 중…")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if model.hasMultipleSections {
+                        Toggle(
+                            "섹션 띠 표시",
+                            isOn: $model.options.showsElevationSectionBands
+                        )
+                    }
                     CourseShareSizeEditor(
                         title: "이미지 크기",
                         size: $model.options.elevationSize,
@@ -293,6 +354,14 @@ struct CourseShareView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+
+    /// 노면을 골랐는데 노면 정보가 아직 없으면(구하는 중) 보기 화면처럼 섹션 색으로 보여 준다.
+    private var routeColorSelection: Binding<RouteColorMode> {
+        Binding(
+            get: { model.snapshot.effectiveRouteColorMode(model.options.routeColorMode) },
+            set: { model.options.routeColorMode = $0 }
+        )
     }
 
     private var actionBar: some View {

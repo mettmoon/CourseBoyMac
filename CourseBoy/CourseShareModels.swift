@@ -2,6 +2,9 @@ import AppKit
 import Foundation
 import SwiftUI
 import CourseBoyKit
+import CourseBoyMapFile
+
+extension RouteColorMode: Codable, Sendable {}
 
 enum CourseShareOutputMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case combined
@@ -141,10 +144,16 @@ struct CourseShareOptions: Codable, Equatable, Sendable {
     var mapBackground: CourseShareMapBackground = .appleLight
     var solidBackgroundColor: CourseShareColor = .warmGray
     var routeLineWidth: Double = 6
+    /// 지도 코스 선을 칠하는 방식. 보기 화면 지도 메뉴의 경로 색과 같은 항목이다.
+    var routeColorMode: RouteColorMode = .section
     var showsMapEndpoints: Bool = true
     var showsMapWaypoints: Bool = true
     var usesDarkElevationStyle: Bool = false
     var showsElevationWaypoints: Bool = true
+    /// 고도표의 비포장 구간 선을 점선으로 긋는다. 노면 정보가 있을 때만 쓴다.
+    var showsElevationSurface: Bool = true
+    /// 섹션이 둘 이상이면 고도표 바닥에 섹션 색 띠를 그린다.
+    var showsElevationSectionBands: Bool = true
     var mapSize: CourseSharePixelSize = .defaultMap
     var elevationSize: CourseSharePixelSize = .defaultElevation
 
@@ -192,14 +201,41 @@ struct CourseShareOptions: Codable, Equatable, Sendable {
 struct CourseShareSnapshot: Sendable {
     let title: String
     let sectionTrackPoints: [[TrackPoint]]
+    /// `sectionTrackPoints`와 같은 순서의 섹션 색.
+    let sectionColors: [CourseShareColor]
     let cuePoints: [CourseCuePoint]
+    /// 코스의 노면 분석. 노면 소스가 없거나 아직 구하는 중이면 nil.
+    var surfaceAnalysis: CourseSurfaceAnalysis?
 
     @MainActor
     init(course: CourseRecord) {
         let trimmedTitle = course.title.trimmingCharacters(in: .whitespacesAndNewlines)
         title = trimmedTitle.isEmpty ? "Course" : trimmedTitle
-        sectionTrackPoints = course.adjustedSectionTrackPoints.filter { !$0.isEmpty }
+        let colorHexes = course.visibleSectionColorHexes
+        let sections = course.adjustedSectionTrackPoints.enumerated().filter { !$0.element.isEmpty }
+        sectionTrackPoints = sections.map(\.element)
+        sectionColors = sections.map { index, _ in
+            let hex = index < colorHexes.count ? colorHexes[index] : nil
+            let color = SectionPalette.nsColor(hex).usingColorSpace(.deviceRGB) ?? .systemBlue
+            return CourseShareColor(
+                red: Double(color.redComponent),
+                green: Double(color.greenComponent),
+                blue: Double(color.blueComponent)
+            )
+        }
         cuePoints = course.cuePoints
+    }
+
+    /// 실제로 칠할 경로 색. 노면을 골랐어도 노면 정보가 없으면 보기 화면처럼 섹션 색으로 칠한다.
+    func effectiveRouteColorMode(_ mode: RouteColorMode) -> RouteColorMode {
+        mode == .surface && surfaceAnalysis == nil ? .section : mode
+    }
+
+    /// 비포장 구간(km). 노면 정보가 없으면 비어 있다.
+    var unpavedRangesKm: [ClosedRange<Double>] {
+        surfaceAnalysis?.unpavedRuns
+            .filter { $0.endKm > $0.startKm }
+            .map { $0.startKm ... $0.endKm } ?? []
     }
 
     var allTrackPoints: [TrackPoint] {

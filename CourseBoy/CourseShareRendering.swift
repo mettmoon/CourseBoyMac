@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import MapKit
 import CourseBoyKit
+import CourseBoyMapFile
 
 @MainActor
 enum CourseShareRenderer {
@@ -44,6 +45,8 @@ enum CourseShareRenderer {
                 size: options.effectiveElevationSize,
                 darkMode: options.usesDarkElevationStyle,
                 showsWaypoints: options.showsElevationWaypoints,
+                showsSurface: options.showsElevationSurface,
+                showsSectionBands: options.showsElevationSectionBands,
                 transparentBackground: options.usesTransparentBackground
             )
         }
@@ -346,7 +349,8 @@ private enum CourseShareMapRenderer {
         return try CourseShareBitmap.makeImage(size: options.mapSize) { rect in
             baseImage.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
             drawRoute(
-                sectionTrackPoints: snapshot.sectionTrackPoints,
+                snapshot: snapshot,
+                colorMode: snapshot.effectiveRouteColorMode(options.routeColorMode),
                 viewport: viewport,
                 size: options.mapSize,
                 lineWidth: CGFloat(options.routeLineWidth)
@@ -385,16 +389,17 @@ private enum CourseShareMapRenderer {
         }
     }
 
+    /// 보기 화면 지도와 같은 규칙으로 코스 선을 칠한다. 섹션 순서대로 그려 뒤쪽 섹션이 위에 온다.
     private static func drawRoute(
-        sectionTrackPoints: [[TrackPoint]],
+        snapshot: CourseShareSnapshot,
+        colorMode: RouteColorMode,
         viewport: CourseShareMapViewport,
         size: CourseSharePixelSize,
         lineWidth: CGFloat
     ) {
-        let paths = sectionTrackPoints.compactMap { points -> NSBezierPath? in
-            guard points.count >= 2 else { return nil }
+        func path(_ points: ArraySlice<TrackPoint>) -> NSBezierPath? {
+            guard points.count >= 2, let first = points.first else { return nil }
             let path = NSBezierPath()
-            let first = points[0]
             path.move(to: viewport.point(
                 for: CLLocationCoordinate2D(latitude: first.lat, longitude: first.lon),
                 size: size
@@ -410,15 +415,64 @@ private enum CourseShareMapRenderer {
             return path
         }
 
+        let sections = snapshot.sectionTrackPoints.filter { $0.count >= 2 }
+        let outlines = sections.compactMap { path($0[...]) }
         NSColor.black.withAlphaComponent(0.42).setStroke()
-        for path in paths {
-            path.lineWidth = lineWidth + 3
-            path.stroke()
+        for outline in outlines {
+            outline.lineWidth = lineWidth + 3
+            outline.stroke()
         }
-        NSColor.systemOrange.setStroke()
-        for path in paths {
+
+        var colored: [(path: NSBezierPath, color: NSColor)] = []
+        for (index, points) in snapshot.sectionTrackPoints.enumerated() where points.count >= 2 {
+            switch colorMode {
+            case .grade:
+                for run in RouteGradeColoring.runs(for: points) {
+                    if let runPath = path(points[run.startIndex ... run.endIndex]) {
+                        colored.append((runPath, run.band.color))
+                    }
+                }
+            case .surface:
+                if let sectionPath = path(points[...]) {
+                    colored.append((sectionPath, RouteColorMode.surfaceColor))
+                }
+            case .solid:
+                if let sectionPath = path(points[...]) {
+                    colored.append((sectionPath, RouteColorMode.solidColor))
+                }
+            case .section:
+                if let sectionPath = path(points[...]) {
+                    let color = index < snapshot.sectionColors.count
+                        ? snapshot.sectionColors[index].nsColor
+                        : SectionPalette.nsColor(nil)
+                    colored.append((sectionPath, color))
+                }
+            }
+        }
+        for (path, color) in colored {
+            color.setStroke()
             path.lineWidth = lineWidth
             path.stroke()
+        }
+
+        // 노면 방식이면 비포장 구간 한가운데에 흰 점선을 긋는다(보기 화면 지도와 같다).
+        guard colorMode == .surface else { return }
+        let unpavedRanges = snapshot.unpavedRangesKm
+        guard !unpavedRanges.isEmpty else { return }
+        NSColor.white.setStroke()
+        for points in sections {
+            for range in unpavedRanges {
+                guard let startIndex = points.firstIndex(where: { $0.cumKm >= range.lowerBound }),
+                      let endIndex = points.lastIndex(where: { $0.cumKm <= range.upperBound }),
+                      endIndex > startIndex,
+                      let dashed = path(points[startIndex ... endIndex])
+                else { continue }
+                dashed.lineWidth = max(1.5, lineWidth * 0.36)
+                dashed.lineCapStyle = .butt
+                var pattern: [CGFloat] = [lineWidth * 0.9, lineWidth * 0.9]
+                dashed.setLineDash(&pattern, count: 2, phase: 0)
+                dashed.stroke()
+            }
         }
     }
 
@@ -737,8 +791,7 @@ private enum CourseShareElevationRenderer {
         let grid: NSColor
         let markerLabelBackground: NSColor
         let markerLabelBorder: NSColor
-        let elevationFillTop: NSColor
-        let elevationFillBottom: NSColor
+        /// 경사도 면 위의 고도 선.
         let elevationLine: NSColor
 
         static let light = Palette(
@@ -748,9 +801,7 @@ private enum CourseShareElevationRenderer {
             grid: NSColor(calibratedWhite: 0.2, alpha: 0.22),
             markerLabelBackground: NSColor(calibratedWhite: 0.96, alpha: 0.98),
             markerLabelBorder: NSColor.systemCyan.withAlphaComponent(0.65),
-            elevationFillTop: NSColor.systemOrange.withAlphaComponent(0.48),
-            elevationFillBottom: NSColor.systemOrange.withAlphaComponent(0.08),
-            elevationLine: .systemOrange
+            elevationLine: NSColor(calibratedWhite: 0.1, alpha: 1)
         )
 
         static let dark = Palette(
@@ -770,14 +821,7 @@ private enum CourseShareElevationRenderer {
                 alpha: 0.98
             ),
             markerLabelBorder: NSColor.systemCyan.withAlphaComponent(0.8),
-            elevationFillTop: NSColor.systemOrange.withAlphaComponent(0.58),
-            elevationFillBottom: NSColor.systemOrange.withAlphaComponent(0.12),
-            elevationLine: NSColor(
-                calibratedRed: 1,
-                green: 0.56,
-                blue: 0.18,
-                alpha: 1
-            )
+            elevationLine: NSColor(calibratedWhite: 0.96, alpha: 1)
         )
     }
 
@@ -786,6 +830,8 @@ private enum CourseShareElevationRenderer {
         size: CourseSharePixelSize,
         darkMode: Bool,
         showsWaypoints: Bool,
+        showsSurface: Bool,
+        showsSectionBands: Bool,
         transparentBackground: Bool
     ) throws -> NSImage {
         let elevations = snapshot.allTrackPoints.compactMap(\.ele)
@@ -835,14 +881,24 @@ private enum CourseShareElevationRenderer {
                 palette: palette,
                 transparentBackground: transparentBackground
             )
-            drawElevationPaths(
+            drawElevationProfile(
                 sectionTrackPoints: snapshot.sectionTrackPoints,
+                unpavedRangesKm: showsSurface ? snapshot.unpavedRangesKm : [],
                 plotRect: plotRect,
                 totalKm: totalKm,
                 minimumElevation: minimumElevation,
                 maximumElevation: maximumElevation,
                 palette: palette
             )
+            if showsSectionBands {
+                drawSectionBands(
+                    snapshot: snapshot,
+                    plotRect: plotRect,
+                    totalKm: totalKm,
+                    palette: palette,
+                    transparentBackground: transparentBackground
+                )
+            }
             if showsWaypoints {
                 drawWaypoints(
                     snapshot: snapshot,
@@ -921,56 +977,169 @@ private enum CourseShareElevationRenderer {
         }
     }
 
-    private static func drawElevationPaths(
+    /// 보기 화면 고도 그래프와 같은 규칙으로 경사도 면을 칠하고 고도 선을 긋는다.
+    /// 가까운 포인트는 합쳐 그 구간의 평균 경사로 칠하고, 비포장 구간의 선은 점선으로 긋는다.
+    private static func drawElevationProfile(
         sectionTrackPoints: [[TrackPoint]],
+        unpavedRangesKm: [ClosedRange<Double>],
         plotRect: NSRect,
         totalKm: Double,
         minimumElevation: Double,
         maximumElevation: Double,
         palette: Palette
     ) {
-        func point(_ trackPoint: TrackPoint) -> CGPoint? {
-            guard let elevation = trackPoint.ele else { return nil }
-            let x = plotRect.minX + CGFloat(trackPoint.cumKm / totalKm) * plotRect.width
+        func x(_ km: Double) -> CGFloat {
+            plotRect.minX + CGFloat(km / totalKm) * plotRect.width
+        }
+        func y(_ elevation: Double) -> CGFloat {
             let ratio = (elevation - minimumElevation) / (maximumElevation - minimumElevation)
-            let y = plotRect.minY + CGFloat(ratio) * plotRect.height
-            return CGPoint(x: x, y: y)
+            return plotRect.minY + CGFloat(ratio) * plotRect.height
         }
 
+        // 보기 화면의 2pt 간격과 비슷한 촘촘함이 되도록 그래프 폭에 맞춘다.
+        let minimumSegmentWidth = max(1, plotRect.width / 450)
+        let samples = RouteGradeColoring.gradeSamples(sectionTrackPoints.flatMap { $0 })
+        func segmentGrade(from start: Int, to end: Int) -> Double {
+            let a = samples[start]
+            let b = samples[end]
+            let meters = (b.km - a.km) * 1000
+            guard meters > RouteGradeColoring.gradeHalfWindowKm * 2000 else { return b.grade }
+            return (b.ele - a.ele) / meters * 100
+        }
+
+        // 섹션이 바뀌는 곳에서 선을 끊는다.
+        var sectionEnds: [Int] = []
+        var pointCount = 0
         for section in sectionTrackPoints {
-            var chunks: [[CGPoint]] = []
-            var current: [CGPoint] = []
-            for trackPoint in section {
-                if let value = point(trackPoint) {
-                    current.append(value)
-                } else if !current.isEmpty {
-                    chunks.append(current)
-                    current = []
-                }
+            pointCount += section.count
+            sectionEnds.append(pointCount)
+        }
+        var groups: [Range<Int>] = []
+        var groupStart = 0
+        var sectionCursor = 0
+        for index in samples.indices {
+            while sectionCursor < sectionEnds.count, samples[index].trackIndex >= sectionEnds[sectionCursor] {
+                sectionCursor += 1
+                if index > groupStart { groups.append(groupStart ..< index) }
+                groupStart = index
             }
-            if !current.isEmpty { chunks.append(current) }
+        }
+        if samples.count > groupStart { groups.append(groupStart ..< samples.count) }
 
-            for chunk in chunks where chunk.count >= 2 {
-                let fillPath = NSBezierPath()
-                fillPath.move(to: CGPoint(x: chunk[0].x, y: plotRect.minY))
-                chunk.forEach { fillPath.line(to: $0) }
-                fillPath.line(to: CGPoint(x: chunk.last!.x, y: plotRect.minY))
-                fillPath.close()
-                let gradient = NSGradient(colors: [
-                    palette.elevationFillTop,
-                    palette.elevationFillBottom,
-                ])
-                gradient?.draw(in: fillPath, angle: -90)
-
-                let linePath = NSBezierPath()
-                linePath.move(to: chunk[0])
-                chunk.dropFirst().forEach { linePath.line(to: $0) }
-                linePath.lineJoinStyle = .round
-                linePath.lineCapStyle = .round
-                linePath.lineWidth = max(2, plotRect.width / 650)
-                palette.elevationLine.setStroke()
-                linePath.stroke()
+        var bandPaths: [GradeBand: NSBezierPath] = [:]
+        let profileLine = NSBezierPath()
+        for group in groups where group.count >= 2 {
+            var previousIndex = group.lowerBound
+            var previous = CGPoint(x: x(samples[previousIndex].km), y: y(samples[previousIndex].ele))
+            profileLine.move(to: previous)
+            for index in group.dropFirst() {
+                let point = CGPoint(x: x(samples[index].km), y: y(samples[index].ele))
+                guard point.x - previous.x >= minimumSegmentWidth || index == group.upperBound - 1 else { continue }
+                let band = GradeBand(grade: segmentGrade(from: previousIndex, to: index))
+                let quad = bandPaths[band] ?? NSBezierPath()
+                quad.move(to: CGPoint(x: previous.x, y: plotRect.minY))
+                quad.line(to: previous)
+                quad.line(to: point)
+                quad.line(to: CGPoint(x: point.x, y: plotRect.minY))
+                quad.close()
+                bandPaths[band] = quad
+                profileLine.line(to: point)
+                previous = point
+                previousIndex = index
             }
+        }
+
+        for band in GradeBand.allCases {
+            guard let path = bandPaths[band] else { continue }
+            band.color.withAlphaComponent(0.85).setFill()
+            path.fill()
+        }
+
+        // 비포장 구간이 있으면 포장 구간 선도 같은 두께와 진하기로 그어 실선과 점선의 차이만 보이게 한다.
+        let unpavedRects = unpavedRangesKm.map { range -> NSRect in
+            let minX = x(range.lowerBound)
+            return NSRect(
+                x: minX,
+                y: plotRect.minY - 2,
+                width: max(x(range.upperBound) - minX, 0.5),
+                height: plotRect.height + 4
+            )
+        }
+        let showsSurface = !unpavedRects.isEmpty
+        let lineWidth = max(1.5, plotRect.width / 540) * (showsSurface ? 1.35 : 1)
+        let lineColor = palette.elevationLine.withAlphaComponent(showsSurface ? 0.9 : 0.6)
+        profileLine.lineJoinStyle = .round
+        profileLine.lineWidth = lineWidth
+        lineColor.setStroke()
+
+        guard showsSurface else {
+            profileLine.stroke()
+            return
+        }
+        let unpavedClip = NSBezierPath()
+        unpavedRects.forEach { unpavedClip.appendRect($0) }
+
+        NSGraphicsContext.saveGraphicsState()
+        let pavedClip = NSBezierPath(rect: plotRect.insetBy(dx: -lineWidth * 2, dy: -lineWidth * 2))
+        pavedClip.append(unpavedClip)
+        pavedClip.windingRule = .evenOdd
+        pavedClip.addClip()
+        profileLine.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSGraphicsContext.saveGraphicsState()
+        unpavedClip.addClip()
+        let dashed = profileLine.copy() as! NSBezierPath
+        dashed.lineCapStyle = .butt
+        var pattern: [CGFloat] = [lineWidth * 2.7, lineWidth * 2]
+        dashed.setLineDash(&pattern, count: 2, phase: 0)
+        dashed.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// 섹션이 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다(보기 화면과 같다).
+    /// 띠 사이를 띄워 섹션이 어디서 나뉘는지 보여 준다.
+    private static func drawSectionBands(
+        snapshot: CourseShareSnapshot,
+        plotRect: NSRect,
+        totalKm: Double,
+        palette: Palette,
+        transparentBackground: Bool
+    ) {
+        let runs: [(minKm: Double, maxKm: Double, color: NSColor)] = snapshot.sectionTrackPoints
+            .enumerated()
+            .compactMap { index, points in
+                guard let first = points.first, let last = points.last, last.cumKm > first.cumKm else { return nil }
+                let color = index < snapshot.sectionColors.count
+                    ? snapshot.sectionColors[index].nsColor
+                    : SectionPalette.nsColor(nil)
+                return (first.cumKm, last.cumKm, color)
+            }
+            .sorted { $0.minKm < $1.minKm }
+        guard runs.count > 1, let firstRun = runs.first, let lastRun = runs.last else { return }
+
+        func x(_ km: Double) -> CGFloat {
+            plotRect.minX + CGFloat(km / totalKm) * plotRect.width
+        }
+        let height = max(3, (plotRect.height * 0.018).rounded())
+        let gap = max(1, (height / 2).rounded())
+        // 띠가 같은 계열의 경사도 면에 묻히지 않게 바탕을 먼저 깐다.
+        let backingColor = transparentBackground
+            ? NSColor.white.withAlphaComponent(0.9)
+            : palette.background.withAlphaComponent(0.9)
+        backingColor.setFill()
+        NSRect(
+            x: x(firstRun.minKm),
+            y: plotRect.minY,
+            width: x(lastRun.maxKm) - x(firstRun.minKm),
+            height: height + gap
+        ).fill()
+        for (offset, run) in runs.enumerated() {
+            let minX = x(run.minKm) + (offset == 0 ? 0 : gap / 2)
+            let maxX = x(run.maxKm) - (offset == runs.count - 1 ? 0 : gap / 2)
+            guard maxX > minX else { continue }
+            run.color.setFill()
+            NSRect(x: minX, y: plotRect.minY, width: maxX - minX, height: height).fill()
         }
     }
 

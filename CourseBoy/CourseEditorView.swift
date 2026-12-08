@@ -97,6 +97,8 @@ struct CourseEditorView: View {
     @AppStorage(RouteProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
     /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
+    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
@@ -326,6 +328,8 @@ struct CourseEditorView: View {
                         mapStyle: mapStyle.wrappedValue,
                         tileSource: MapFileStore.shared.displayTileSource,
                         routeColorMode: effectiveRouteColor,
+                        solidColorHex: solidColorHex,
+                        surfaceColorHex: surfaceColorHex,
                         unpavedRuns: effectiveRouteColor == .surface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         routingProfile: routeProfile.wrappedValue,
                         toolState: toolState,
@@ -1945,6 +1949,10 @@ struct CourseEditMapView: NSViewRepresentable {
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
     var routeColorMode: RouteColorMode = .section
+    /// 단색 방식의 색("#RRGGBB").
+    var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+    /// 노면 방식의 색("#RRGGBB").
+    var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
     /// 노면 방식일 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
     var routingProfile: OSRMRouteProfile = .defaultProfile
@@ -2039,6 +2047,8 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onSearchInVisibleRect = onSearchInVisibleRect
         context.coordinator.routingProfile = routingProfile
         context.coordinator.routeColorMode = routeColorMode
+        context.coordinator.solidColorHex = solidColorHex
+        context.coordinator.surfaceColorHex = surfaceColorHex
         context.coordinator.toolState = toolState
         context.coordinator.onBladeSplit = onBladeSplit
         context.coordinator.syncTool(in: map, tool: editTool, cursor: toolCursor)
@@ -2069,6 +2079,8 @@ struct CourseEditMapView: NSViewRepresentable {
         private var appliedTool: CourseEditTool = .selection
         var appliedMapStyle: AppliedMapStyle?
         var routeColorMode: RouteColorMode = .section
+        var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+        var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
         weak var mapView: MKMapView?
         private var unpavedOverlay: CourseUnpavedMultiPolyline?
         private var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
@@ -2129,7 +2141,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(legs)"
-            }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)"
+            }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(routeColorMode == .solid ? solidColorHex : "")\(routeColorMode == .surface ? surfaceColorHex : "")"
             let cueSig = draft.cuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else { return }
@@ -2156,8 +2168,8 @@ struct CourseEditMapView: NSViewRepresentable {
             for section in draft.sections where !section.isHidden {
                 let color: NSColor
                 switch routeColorMode {
-                case .surface: color = RouteColorMode.surfaceColor
-                case .solid: color = RouteColorMode.solidColor
+                case .surface: color = SectionPalette.nsColor(surfaceColorHex)
+                case .solid: color = SectionPalette.nsColor(solidColorHex)
                 case .section, .grade: color = SectionPalette.nsColor(section.colorHex)
                 }
                 for leg in section.legs {

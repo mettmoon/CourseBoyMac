@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import CourseBoyKit
 import CourseBoyMapFile
@@ -5,9 +6,18 @@ import CourseBoyMapFile
 // MARK: - CourseCuesheetSidebar
 
 /// 코스 워크스페이스 좌측 사이드바.
-/// 큐시트 항목을 거리 순서로 나열하고 선택을 바인딩한다.
+/// 위에서부터 섹션 목록, 외부파일(지도에 겹쳐 보는 다른 코스 파일) 목록, 큐시트를 차례로 둔다.
+/// 큐시트 항목은 거리 순서로 나열하고 선택을 바인딩한다.
 struct CourseCuesheetSidebar: View {
     var course: CourseRecord
+    /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양).
+    @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들.
+    @Binding var referenceRoutes: [CourseReferenceRoute]
+    /// 코스에 노면 정보가 있는지. 있어야 경로 색을 `노면`으로 고를 수 있다.
+    var hasSurface: Bool = false
+    /// 보고 있는 코스의 파일.
+    var fileURL: URL? = nil
     @Binding var selectedCueIDs: Set<UUID>
     /// 섹션 행을 눌렀을 때 그 섹션의 코스 거리 범위(km)를 넘긴다.
     var onSelectSectionRange: (ClosedRange<Double>) -> Void = { _ in }
@@ -25,9 +35,15 @@ struct CourseCuesheetSidebar: View {
         VStack(spacing: 0) {
             CourseSectionListView(
                 course: course,
+                styles: $sectionStyles,
+                hasSurface: hasSurface,
                 onSelectSectionRange: onSelectSectionRange,
                 onVisibilityChange: onVisibilityChange
             )
+
+            Divider()
+
+            CourseReferenceSectionView(references: $referenceRoutes, hostFileURL: fileURL)
 
             Divider()
 
@@ -110,14 +126,97 @@ struct CourseCuesheetSidebar: View {
 
 // MARK: - CourseSectionListView
 
-/// 보기 화면의 섹션(레이어) 목록. 읽기 전용이며 순서·이름·색은 바꿀 수 없다.
-/// 눈 버튼은 이 창에서만 유효한 임시 가림으로, 파일에 저장하지 않는다.
+/// 보기 화면의 섹션(레이어) 목록. 순서·이름은 바꿀 수 없다.
+/// 머리줄에서 지도 메뉴와 같은 경로 색 방식을 고르고, 섹션마다 선 투명도와(경사도 방식이 아닐 때) 색을 정한다.
+/// 눈 버튼·투명도·섹션 색은 이 창에서만 유효하고 파일에 저장하지 않는다. 단색·노면 방식의 색은 앱 설정이다.
 struct CourseSectionListView: View {
     var course: CourseRecord
+    /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양).
+    @Binding var styles: [UUID: CourseSectionLineStyle]
+    /// 코스에 노면 정보가 있는지. 있어야 경로 색을 `노면`으로 고를 수 있다.
+    var hasSurface: Bool = false
     var onSelectSectionRange: (ClosedRange<Double>) -> Void
     var onVisibilityChange: () -> Void
 
+    /// 지도 메뉴의 '경로 색'과 같은 설정. 어느 쪽에서 바꿔도 함께 바뀐다.
+    @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
+    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+
     private static let rowHeight: CGFloat = 28
+
+    /// 실제로 칠하는 방식. 노면을 골랐어도 노면 정보가 없으면 지도처럼 섹션 색이다.
+    private var routeColor: Binding<RouteColorMode> {
+        Binding(
+            get: {
+                let mode = RouteColorMode(rawValue: routeColorRaw) ?? .section
+                return mode == .surface && !hasSurface ? .section : mode
+            },
+            set: { routeColorRaw = $0.rawValue }
+        )
+    }
+
+    /// 섹션 행의 색. 섹션 색 방식이면 그 섹션의 색(이 창에서만), 단색·노면 방식이면 모든 섹션이 함께 쓰는 색이다.
+    private func colorBinding(sectionID: UUID, fileHex: String) -> Binding<Color> {
+        Binding(
+            get: {
+                let hex: String
+                switch routeColor.wrappedValue {
+                case .solid: hex = solidColorHex
+                case .surface: hex = surfaceColorHex
+                case .section, .grade: hex = styles[sectionID]?.colorHex ?? fileHex
+                }
+                return Color(nsColor: SectionPalette.nsColor(hex))
+            },
+            set: { color in
+                let hex = RouteColorMode.hex(from: NSColor(color))
+                switch routeColor.wrappedValue {
+                case .solid: solidColorHex = hex
+                case .surface: surfaceColorHex = hex
+                case .section:
+                    var style = styles[sectionID] ?? CourseSectionLineStyle()
+                    style.colorHex = hex.caseInsensitiveCompare(fileHex) == .orderedSame ? nil : hex
+                    setStyle(style, for: sectionID)
+                case .grade: break
+                }
+            }
+        )
+    }
+
+    private func opacityBinding(sectionID: UUID) -> Binding<Double> {
+        Binding(
+            get: { styles[sectionID]?.opacity ?? 1 },
+            set: { opacity in
+                var style = styles[sectionID] ?? CourseSectionLineStyle()
+                style.opacity = opacity
+                setStyle(style, for: sectionID)
+            }
+        )
+    }
+
+    /// 기본 모양과 같아지면 값을 지운다.
+    private func setStyle(_ style: CourseSectionLineStyle, for sectionID: UUID) {
+        styles[sectionID] = style == CourseSectionLineStyle() ? nil : style
+    }
+
+    /// 되돌릴 것이 있는지. 이 창에서 바꾼 섹션 모양이나, 지금 방식의 단색·노면 색을 바꿨으면 참.
+    private var isStyleChanged: Bool {
+        if !styles.isEmpty { return true }
+        switch routeColor.wrappedValue {
+        case .solid: return solidColorHex != RouteColorMode.defaultSolidColorHex
+        case .surface: return surfaceColorHex != RouteColorMode.defaultSurfaceColorHex
+        case .section, .grade: return false
+        }
+    }
+
+    private func resetStyles() {
+        styles = [:]
+        switch routeColor.wrappedValue {
+        case .solid: solidColorHex = RouteColorMode.defaultSolidColorHex
+        case .surface: surfaceColorHex = RouteColorMode.defaultSurfaceColorHex
+        case .section, .grade: break
+        }
+    }
 
     var body: some View {
         let colors = course.resolvedSectionColorHexes
@@ -132,10 +231,29 @@ struct CourseSectionListView: View {
             HStack {
                 Text("섹션")
                     .font(.subheadline.bold())
-                Spacer()
                 Text("\(course.sections.count)개")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Spacer()
+                if isStyleChanged {
+                    Button {
+                        resetStyles()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("섹션 색과 투명도를 기본값으로 되돌리기")
+                }
+                Picker("경로 색", selection: routeColor) {
+                    ForEach(RouteColorMode.options(hasSurface: hasSurface)) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .fixedSize()
+                .help("경로 색 (지도 메뉴의 경로 색과 같은 설정)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -165,6 +283,7 @@ struct CourseSectionListView: View {
         range: ClosedRange<Double>?
     ) -> some View {
         let isHidden = course.isEffectivelyHidden(section)
+        let mode = routeColor.wrappedValue
         return HStack(spacing: 6) {
             Button {
                 course.toggleTemporaryHidden(section.id)
@@ -178,16 +297,31 @@ struct CourseSectionListView: View {
             .buttonStyle(.plain)
             .help(isHidden ? "섹션 보이기 (저장되지 않음)" : "섹션 가리기 (저장되지 않음)")
 
+            if mode == .grade {
+                // 경사도 방식은 경사에 따라 칠하므로 색을 고를 수 없다.
+                Circle()
+                    .fill(Color(nsColor: SectionPalette.nsColor(styles[section.id]?.colorHex ?? colorHex)))
+                    .frame(width: 12, height: 12)
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 0.5))
+                    .frame(width: 28)
+                    .help("경사도 방식에서는 색을 바꿀 수 없습니다")
+            } else {
+                ColorPicker(
+                    "선 색",
+                    selection: colorBinding(sectionID: section.id, fileHex: colorHex),
+                    supportsOpacity: false
+                )
+                .labelsHidden()
+                .frame(width: 28)
+                .help(mode == .section ? "섹션 선 색 (저장되지 않음)" : "\(mode.label) 방식의 선 색 (모든 섹션 공통)")
+            }
+
             Button {
                 if let range, range.upperBound > range.lowerBound {
                     onSelectSectionRange(range)
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(nsColor: SectionPalette.nsColor(colorHex)))
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 0.5))
                     Text(section.displayName(at: index))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -204,6 +338,9 @@ struct CourseSectionListView: View {
             .buttonStyle(.plain)
             .disabled(isHidden || range == nil)
             .help(isHidden ? "" : "이 섹션을 구간으로 선택")
+
+            OpacityPopoverButton(opacity: opacityBinding(sectionID: section.id))
+                .disabled(isHidden)
         }
         .frame(height: Self.rowHeight)
         .padding(.horizontal, 4)

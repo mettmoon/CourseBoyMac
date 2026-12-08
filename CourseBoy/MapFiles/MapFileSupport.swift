@@ -147,10 +147,33 @@ enum RouteColorMode: String, CaseIterable, Identifiable {
     }
 
     static let storageKey = "routeColor.main"
-    /// 노면 방식의 코스 선 색. 비포장 구간의 흰 점선이 잘 보이도록 짙은 색을 쓴다.
-    static let surfaceColor = NSColor(red: 0.25, green: 0.32, blue: 0.85, alpha: 1)
-    /// 단색 방식의 코스 선 색. 모바일 앱의 단색과 같다.
-    static let solidColor = NSColor(red: 0.88, green: 0.21, blue: 0.17, alpha: 1)
+    /// 노면 방식의 코스 선 색("#RRGGBB")을 저장하는 키. 보기 화면의 섹션 목록에서 바꾼다.
+    static let surfaceColorStorageKey = "routeColor.surfaceHex"
+    /// 노면 방식의 기본 색. 비포장 구간의 흰 점선이 잘 보이도록 짙은 색을 쓴다.
+    static let defaultSurfaceColorHex = "#4052D9"
+    /// 지금 저장된 노면 방식의 색.
+    static var surfaceColorHex: String {
+        UserDefaults.standard.string(forKey: surfaceColorStorageKey) ?? defaultSurfaceColorHex
+    }
+    /// 노면 방식의 코스 선 색.
+    static var surfaceColor: NSColor { SectionPalette.nsColor(surfaceColorHex) }
+    /// 단색 방식의 코스 선 색("#RRGGBB")을 저장하는 키. 보기 화면의 섹션 목록에서 바꾼다.
+    static let solidColorStorageKey = "routeColor.solidHex"
+    /// 단색 방식의 기본 색. 모바일 앱의 단색과 같다.
+    static let defaultSolidColorHex = "#E0362B"
+    /// 지금 저장된 단색 방식의 색.
+    static var solidColorHex: String {
+        UserDefaults.standard.string(forKey: solidColorStorageKey) ?? defaultSolidColorHex
+    }
+    /// 단색 방식의 코스 선 색.
+    static var solidColor: NSColor { SectionPalette.nsColor(solidColorHex) }
+
+    /// 색을 "#RRGGBB"로 바꾼다.
+    static func hex(from color: NSColor) -> String {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        let part = { (v: CGFloat) in Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", part(c.redComponent), part(c.greenComponent), part(c.blueComponent))
+    }
 
     /// 코스 선 두께.
     var lineWidth: CGFloat {

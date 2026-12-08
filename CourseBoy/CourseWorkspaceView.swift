@@ -11,8 +11,8 @@ struct CourseWorkspaceView: View {
     var container: AppContainer
     /// 지도에 참고로 함께 그리는 다른 코스 파일들. 편집 화면을 다녀와도 남도록 문서 뷰가 들고 있다.
     @Binding var referenceRoutes: [CourseReferenceRoute]
-    /// 본 코스의 지도 선 색과 투명도.
-    @Binding var mainRouteStyle: CourseMainRouteStyle
+    /// 섹션마다 잠깐 입힌 지도 선 모양(섹션 ID → 모양).
+    @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
     var fileURL: URL? = nil
     var onEdit: () -> Void
     var onShare: () -> Void
@@ -28,11 +28,12 @@ struct CourseWorkspaceView: View {
     @State private var zoomResetToken = 0
     /// 설정에서 고른 지도 파일로 구한 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
-    @State private var sidebarTab: SidebarTab = .cuesheet
 
-    private enum SidebarTab: Hashable {
-        case cuesheet
-        case references
+    /// 보이는 섹션의 색(`sectionTracks`와 같은 순서). 이 창에서 바꾼 섹션 색을 반영한다.
+    private var displaySectionColorHexes: [String?] {
+        zip(course.visibleSections, course.visibleSectionColorHexes).map { section, hex in
+            sectionStyles[section.id]?.colorHex ?? hex
+        }
     }
 
     private var selectedCueID: UUID? {
@@ -80,37 +81,19 @@ struct CourseWorkspaceView: View {
         let pts = course.allTrackPoints
         NavigationSplitView {
             VStack(spacing: 0) {
-                Picker("사이드바", selection: $sidebarTab) {
-                    Text("큐시트").tag(SidebarTab.cuesheet)
-                    Text(referenceRoutes.isEmpty ? "겹쳐보기" : "겹쳐보기 \(referenceRoutes.count)")
-                        .tag(SidebarTab.references)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-
-                Divider()
-
-                switch sidebarTab {
-                case .cuesheet:
-                    CourseCuesheetSidebar(
-                        course: course,
-                        selectedCueIDs: $selectedCueIDs,
-                        onSelectSectionRange: { selectSectionRange($0) },
-                        onVisibilityChange: {
-                            rangeSelection = nil
-                            pinnedDistanceKm = nil
-                        }
-                    )
-                case .references:
-                    CourseReferenceLayersView(
-                        references: $referenceRoutes,
-                        mainStyle: $mainRouteStyle,
-                        mainTitle: course.title,
-                        hostFileURL: fileURL
-                    )
-                }
+                CourseCuesheetSidebar(
+                    course: course,
+                    sectionStyles: $sectionStyles,
+                    referenceRoutes: $referenceRoutes,
+                    hasSurface: surfaceStatus?.analysis != nil,
+                    fileURL: fileURL,
+                    selectedCueIDs: $selectedCueIDs,
+                    onSelectSectionRange: { selectSectionRange($0) },
+                    onVisibilityChange: {
+                        rangeSelection = nil
+                        pinnedDistanceKm = nil
+                    }
+                )
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
@@ -167,7 +150,7 @@ struct CourseWorkspaceView: View {
                 RouteMapView(
                     trackPoints: pts,
                     sectionTrackPoints: course.adjustedSectionTrackPoints,
-                    sectionColorHexes: course.visibleSectionColorHexes,
+                    sectionColorHexes: displaySectionColorHexes,
                     highlightPoints: highlightPoints,
                     cuePoints: course.cuePoints,
                     focusedCueID: selectedCueID,
@@ -190,8 +173,7 @@ struct CourseWorkspaceView: View {
                     zoomResetToken: zoomResetToken,
                     surfaceAnalysis: surfaceStatus?.analysis,
                     referenceRoutes: referenceRoutes,
-                    mainRouteColorOverride: mainRouteStyle.color.map { NSColor($0) },
-                    mainRouteOpacity: mainRouteStyle.opacity
+                    sectionOpacities: course.visibleSections.map { sectionStyles[$0.id]?.opacity ?? 1 }
                 )
                 Divider()
                 ElevationChartView(
@@ -230,7 +212,7 @@ struct CourseWorkspaceView: View {
 
     /// 고도 그래프 바닥에 띠로 표시할 섹션. 색은 지도의 섹션 선과 같다.
     private func elevationSectionBands(for course: CourseRecord) -> [ElevationSectionBand] {
-        zip(course.sectionTracks, course.visibleSectionColorHexes).map { track, colorHex in
+        zip(course.sectionTracks, displaySectionColorHexes).map { track, colorHex in
             let lengthKm = track.points.last?.cumKm ?? 0
             return ElevationSectionBand(
                 rangeKm: track.courseStartKm ... (track.courseStartKm + lengthKm),

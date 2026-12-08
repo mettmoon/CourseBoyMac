@@ -12,7 +12,7 @@ struct CourseDocumentView: View {
     @State private var showing3D = false
     @State private var showingShare = false
     @State private var referenceRoutes: [CourseReferenceRoute] = []
-    @State private var mainRouteStyle = CourseMainRouteStyle()
+    @State private var sectionStyles: [UUID: CourseSectionLineStyle] = [:]
     @State private var registeredRecentFileURL: URL?
 
     var body: some View {
@@ -30,7 +30,7 @@ struct CourseDocumentView: View {
                     course: document.course,
                     container: container,
                     referenceRoutes: $referenceRoutes,
-                    mainRouteStyle: $mainRouteStyle,
+                    sectionStyles: $sectionStyles,
                     fileURL: fileURL,
                     onEdit: { isEditing = true },
                     onShare: { showingShare = true },

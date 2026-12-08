@@ -72,28 +72,61 @@ struct CourseReferenceRoute: Identifiable {
     }
 }
 
-/// 보고 있는 코스(본 코스)의 지도 선 모양. 창이 열려 있는 동안만 유지한다.
-struct CourseMainRouteStyle: Equatable {
-    /// 본 코스를 칠할 한 가지 색. nil이면 지도 메뉴에서 고른 경로 색 방식(섹션·경사도·노면 등)을 따른다.
-    var color: Color?
+/// 보기 화면에서 섹션 하나의 지도 선에 잠깐 입히는 모양. 창이 열려 있는 동안만 유지하고 파일에 저장하지 않는다.
+struct CourseSectionLineStyle: Equatable {
     /// 선의 불투명도(0.1...1).
     var opacity: Double = 1
+    /// 경로 색이 '섹션 색'일 때 파일의 섹션 색 대신 쓸 색("#RRGGBB"). nil이면 파일의 색.
+    var colorHex: String?
 }
 
-/// 코스 보기 화면 왼쪽 창의 '겹쳐보기' 탭. 지도에 참고로 함께 그릴 코스 파일을 레이어처럼 다룬다.
-/// 레이어마다 보임/숨김, 선 색, 투명도를 정하고 뺄 수 있다.
-struct CourseReferenceLayersView: View {
+/// 투명도를 퍼센트로 보여 주는 작은 버튼. 누르면 슬라이더가 뜬다.
+struct OpacityPopoverButton: View {
+    @Binding var opacity: Double
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            Text("\(Int((opacity * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(opacity < 1 ? .primary : .tertiary)
+                .frame(width: 34, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("투명도")
+        .popover(isPresented: $isPresented, arrowEdge: .trailing) {
+            HStack(spacing: 8) {
+                Image(systemName: "circle.lefthalf.filled")
+                    .foregroundStyle(.secondary)
+                Slider(value: $opacity, in: 0.1...1)
+                    .controlSize(.small)
+                    .frame(width: 140)
+                Text("\(Int((opacity * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+            }
+            .padding(12)
+        }
+    }
+}
+
+/// 코스 보기 화면 왼쪽 창의 '외부파일' 목록. 지도에 참고로 함께 그릴 다른 코스 파일을 레이어처럼 다룬다.
+/// 파일마다 보임/숨김, 선 색, 투명도를 정하고 뺄 수 있다.
+struct CourseReferenceSectionView: View {
     @Binding var references: [CourseReferenceRoute]
-    /// 본 코스의 선 색과 투명도.
-    @Binding var mainStyle: CourseMainRouteStyle
-    var mainTitle: String
     /// 보고 있는 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
     var hostFileURL: URL?
+
+    private static let rowHeight: CGFloat = 28
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("겹쳐보기")
+                Text("외부파일")
                     .font(.subheadline.bold())
                 Spacer()
                 Text("\(references.count)개")
@@ -105,132 +138,76 @@ struct CourseReferenceLayersView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .help("코스 추가")
+                .help("지도에 함께 볼 코스 파일 추가")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            Divider()
-
-            List {
-                Section("본 코스") {
-                    mainRow
-                }
-                Section("겹친 코스") {
-                    if references.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("다른 코스 파일을 추가하면 지도에 함께 그립니다.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("코스 추가…") { addCourses() }
-                        }
-                        .padding(.vertical, 4)
-                    } else {
+            if references.isEmpty {
+                Text("다른 코스 파일을 추가하면 지도에 함께 그립니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
                         ForEach($references) { $reference in
                             row($reference)
                         }
-                        .onMove { references.move(fromOffsets: $0, toOffset: $1) }
                     }
+                    .padding(.horizontal, 6)
                 }
+                .frame(height: min(CGFloat(references.count) * Self.rowHeight, 140))
+                .padding(.bottom, 6)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var mainRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
-
-                ColorPicker(
-                    "선 색",
-                    selection: Binding(
-                        get: { mainStyle.color ?? Color(nsColor: .systemOrange) },
-                        set: { mainStyle.color = $0 }
-                    ),
-                    supportsOpacity: false
-                )
-                .labelsHidden()
-                .frame(width: 28)
-                .help(mainStyle.color == nil ? "선 색 (지금은 지도 메뉴의 경로 색 방식을 따름)" : "선 색")
-
-                Text(mainTitle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Spacer(minLength: 0)
-
-                if mainStyle != CourseMainRouteStyle() {
-                    Button {
-                        mainStyle = CourseMainRouteStyle()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("경로 색 방식과 기본 투명도로 되돌리기")
-                }
-            }
-            opacityRow($mainStyle.opacity)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func opacityRow(_ opacity: Binding<Double>) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "circle.lefthalf.filled")
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Slider(value: opacity, in: 0.1...1)
-                .controlSize(.small)
-                .help("투명도")
-            Text("\(Int((opacity.wrappedValue * 100).rounded()))%")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .trailing)
         }
     }
 
     private func row(_ reference: Binding<CourseReferenceRoute>) -> some View {
         let route = reference.wrappedValue
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Button {
-                    reference.wrappedValue.isVisible.toggle()
-                } label: {
-                    Image(systemName: route.isVisible ? "eye" : "eye.slash")
-                        .frame(width: 18)
-                }
-                .buttonStyle(.borderless)
-                .help(route.isVisible ? "숨기기" : "보이기")
-
-                ColorPicker("선 색", selection: reference.color, supportsOpacity: false)
-                    .labelsHidden()
-                    .frame(width: 28)
-                    .help("선 색")
-
-                Text(route.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(route.isVisible ? .primary : .secondary)
-                    .help(route.fileURL.path)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    references.removeAll { $0.id == route.id }
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.borderless)
-                .help("빼기")
+        return HStack(spacing: 6) {
+            Button {
+                reference.wrappedValue.isVisible.toggle()
+            } label: {
+                Image(systemName: route.isVisible ? "eye" : "eye.slash")
+                    .foregroundStyle(route.isVisible ? .secondary : .tertiary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
-            opacityRow(reference.opacity)
-            .disabled(!route.isVisible)
+            .buttonStyle(.plain)
+            .help(route.isVisible ? "숨기기" : "보이기")
+
+            ColorPicker("선 색", selection: reference.color, supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 28)
+                .help("선 색")
+
+            Text(route.title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .opacity(route.isVisible ? 1 : 0.45)
+                .help(route.fileURL.path)
+
+            Spacer(minLength: 4)
+
+            OpacityPopoverButton(opacity: reference.opacity)
+                .disabled(!route.isVisible)
+
+            Button {
+                references.removeAll { $0.id == route.id }
+            } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("빼기")
         }
-        .padding(.vertical, 4)
+        .frame(height: Self.rowHeight)
+        .padding(.horizontal, 4)
     }
 
     @MainActor

@@ -8,6 +8,8 @@ final class RangeSelectionPolyline: MKPolyline {}
 /// 코스 본선. `color`가 있으면(섹션 색) 그 색으로, 없으면 기본색으로 그린다.
 final class MainRoutePolyline: MKPolyline {
     var color: NSColor?
+    /// 그린 섹션들 가운데 몇 번째 섹션의 조각인지. 섹션별 투명도를 찾는 데 쓴다.
+    var sectionIndex = 0
 }
 /// 참고로 함께 그리는 다른 코스의 경로 조각.
 final class ReferenceRoutePolyline: MKPolyline {
@@ -331,13 +333,15 @@ struct RouteMapView: View {
     var showsRouteColorMenu: Bool = true
     /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
     var referenceRoutes: [CourseReferenceRoute] = []
-    /// 주 경로를 이 한 가지 색으로 칠한다. nil이면 고른 경로 색 방식을 따른다.
-    var mainRouteColorOverride: NSColor? = nil
-    /// 주 경로 선의 불투명도(0.1...1).
-    var mainRouteOpacity: Double = 1
+    /// `sectionTrackPoints`와 같은 순서의 섹션 선 불투명도(0.1...1). 비어 있으면 모두 불투명하다.
+    var sectionOpacities: [Double] = []
 
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
+
+    /// 단색·노면 방식의 색. 섹션 목록에서 바꾸면 지도를 다시 칠한다.
+    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
 
     private var routeColor: Binding<RouteColorMode> {
         Binding(
@@ -383,11 +387,12 @@ struct RouteMapView: View {
                 zoomsToRangeSelection: zoomsToRangeSelection,
                 zoomResetToken: zoomResetToken,
                 referenceRoutes: referenceRoutes,
-                mainRouteColorOverride: mainRouteColorOverride,
-                mainRouteOpacity: mainRouteOpacity,
+                sectionOpacities: sectionOpacities,
                 mapStyle: mapStyle.wrappedValue,
                 tileSource: MapFileStore.shared.displayTileSource,
                 routeColorMode: effectiveRouteColor,
+                solidColorHex: solidColorHex,
+                surfaceColorHex: surfaceColorHex,
                 surfaceRuns: surfaceRuns
             )
             MapStylePicker(
@@ -416,13 +421,16 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var zoomsToRangeSelection: Bool = false
     var zoomResetToken: Int = 0
     var referenceRoutes: [CourseReferenceRoute] = []
-    var mainRouteColorOverride: NSColor? = nil
-    var mainRouteOpacity: Double = 1
+    var sectionOpacities: [Double] = []
     var mapStyle: MapStyleOption
     /// 기본 지도 위에 덮을 사용자 지도 파일.
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
     var routeColorMode: RouteColorMode = .section
+    /// 단색 방식의 색("#RRGGBB").
+    var solidColorHex: String = RouteColorMode.defaultSolidColorHex
+    /// 노면 방식의 색("#RRGGBB").
+    var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
     /// 노면 방식일 때의 노면 구간. 비포장 구간에 점선을 긋는다.
     var surfaceRuns: [CourseSurfaceAnalysis.Run]? = nil
 
@@ -450,6 +458,12 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         guard sectionColorHexes.count == sectionTrackPoints.count else { return [] }
         let pairs = zip(sectionTrackPoints, sectionColorHexes).filter { !$0.0.isEmpty }
         return pairs.map(\.1)
+    }
+
+    /// 실제로 그리는 섹션(점이 둘 이상)과 같은 순서의 불투명도. 정보가 없으면 빈 배열.
+    private var drawableOpacities: [Double] {
+        guard sectionOpacities.count == sectionTrackPoints.count else { return [] }
+        return zip(sectionTrackPoints, sectionOpacities).filter { $0.0.count >= 2 }.map(\.1)
     }
 
     static func dismantleNSView(_ map: MKMapView, coordinator: Coordinator) {
@@ -534,6 +548,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         let signature = tracks.map(trackSignature(for:)).joined(separator: "#")
             + "@" + colorHexes.map { $0 ?? "" }.joined(separator: ",")
             + "@" + routeColorMode.rawValue
+            + (routeColorMode == .solid ? solidColorHex : "")
+            + (routeColorMode == .surface ? surfaceColorHex : "")
         coordinator.trackPoints = trackPoints
         var pointOffset = 0
         coordinator.discontinuityAfterIndices = Set(tracks.dropLast().map { points in
@@ -541,10 +557,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             return pointOffset - 1
         })
         coordinator.hoverInfo = $hoverInfo
-        if coordinator.mainRouteColorOverride != mainRouteColorOverride
-            || coordinator.mainRouteOpacity != mainRouteOpacity {
-            coordinator.mainRouteColorOverride = mainRouteColorOverride
-            coordinator.mainRouteOpacity = mainRouteOpacity
+        let opacities = drawableOpacities
+        if coordinator.sectionOpacities != opacities {
+            coordinator.sectionOpacities = opacities
             for line in coordinator.mainPolylines {
                 guard let renderer = map.renderer(for: line) as? MKPolylineRenderer else { continue }
                 renderer.strokeColor = coordinator.mainStrokeColor(for: line)
@@ -606,17 +621,19 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                         let runCoords = Array(coords[run.startIndex...run.endIndex])
                         let polyline = MainRoutePolyline(coordinates: runCoords, count: runCoords.count)
                         polyline.color = run.band.color
+                        polyline.sectionIndex = index
                         polylines.append(polyline)
                     }
                     fitRect = fitRect.union(MKPolyline(coordinates: coords, count: coords.count).boundingMapRect)
                     continue
                 }
                 let polyline = MainRoutePolyline(coordinates: coords, count: coords.count)
+                polyline.sectionIndex = index
                 switch routeColorMode {
                 case .surface:
-                    polyline.color = RouteColorMode.surfaceColor
+                    polyline.color = SectionPalette.nsColor(surfaceColorHex)
                 case .solid:
-                    polyline.color = RouteColorMode.solidColor
+                    polyline.color = SectionPalette.nsColor(solidColorHex)
                 case .section, .grade:
                     if index < drawableColorHexes.count {
                         polyline.color = SectionPalette.nsColor(drawableColorHexes[index])
@@ -737,8 +754,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         var routeLineWidth: CGFloat = 3
         var highlightSignature: [Double] = []
         var mainPolylines: [MKPolyline] = []
-        var mainRouteColorOverride: NSColor?
-        var mainRouteOpacity: Double = 1
+        var sectionOpacities: [Double] = []
         var referencePolylines: [ReferenceRoutePolyline] = []
         var appliedReferenceIDs: [UUID] = []
         /// 한 번이라도 받은 참고 코스. 숨겼다가 다시 보일 때 화면을 옮기지 않도록 기억한다.
@@ -910,10 +926,13 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             map.selectAnnotation(annotation, animated: true)
         }
 
-        /// 주 경로 조각의 선 색. 색을 따로 정했으면 그 색, 아니면 경로 색 방식이 정한 색에 투명도를 입힌다.
+        /// 주 경로 조각의 선 색. 경로 색 방식이 정한 색에 그 섹션의 투명도를 입힌다.
         func mainStrokeColor(for polyline: MKPolyline) -> NSColor {
-            let base = mainRouteColorOverride ?? (polyline as? MainRoutePolyline)?.color ?? NSColor.systemOrange
-            return base.withAlphaComponent(base.alphaComponent * mainRouteOpacity)
+            let main = polyline as? MainRoutePolyline
+            let base = main?.color ?? NSColor.systemOrange
+            let index = main?.sectionIndex ?? 0
+            let opacity = sectionOpacities.indices.contains(index) ? sectionOpacities[index] : 1
+            return base.withAlphaComponent(base.alphaComponent * opacity)
         }
 
         /// 참고 코스 경로를 주 경로 아래에 그린다. 코스가 새로 들어오면 그 코스까지 보이게 화면을 넓힌다.

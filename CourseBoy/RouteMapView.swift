@@ -9,6 +9,12 @@ final class RangeSelectionPolyline: MKPolyline {}
 final class MainRoutePolyline: MKPolyline {
     var color: NSColor?
 }
+/// 참고로 함께 그리는 다른 코스의 경로 조각.
+final class ReferenceRoutePolyline: MKPolyline {
+    var routeID = UUID()
+    /// 투명도까지 입힌 선 색.
+    var color: NSColor = .systemBlue
+}
 
 final class RangeEndpointAnnotation: MKPointAnnotation {
     enum Kind { case start, end }
@@ -323,6 +329,12 @@ struct RouteMapView: View {
     var surfaceAnalysis: CourseSurfaceAnalysis? = nil
     /// 지도 메뉴에서 경로 색을 고를 수 있게 할지.
     var showsRouteColorMenu: Bool = true
+    /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
+    var referenceRoutes: [CourseReferenceRoute] = []
+    /// 주 경로를 이 한 가지 색으로 칠한다. nil이면 고른 경로 색 방식을 따른다.
+    var mainRouteColorOverride: NSColor? = nil
+    /// 주 경로 선의 불투명도(0.1...1).
+    var mainRouteOpacity: Double = 1
 
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
@@ -370,6 +382,9 @@ struct RouteMapView: View {
                 pinnedDistanceKm: pinnedDistanceKm,
                 zoomsToRangeSelection: zoomsToRangeSelection,
                 zoomResetToken: zoomResetToken,
+                referenceRoutes: referenceRoutes,
+                mainRouteColorOverride: mainRouteColorOverride,
+                mainRouteOpacity: mainRouteOpacity,
                 mapStyle: mapStyle.wrappedValue,
                 tileSource: MapFileStore.shared.displayTileSource,
                 routeColorMode: effectiveRouteColor,
@@ -400,6 +415,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var pinnedDistanceKm: Double? = nil
     var zoomsToRangeSelection: Bool = false
     var zoomResetToken: Int = 0
+    var referenceRoutes: [CourseReferenceRoute] = []
+    var mainRouteColorOverride: NSColor? = nil
+    var mainRouteOpacity: Double = 1
     var mapStyle: MapStyleOption
     /// 기본 지도 위에 덮을 사용자 지도 파일.
     var tileSource: GarminTileSource? = nil
@@ -448,6 +466,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             hover.onRouteMouseExited = nil
         }
         coordinator.mainPolylines = []
+        coordinator.referencePolylines = []
+        coordinator.appliedReferenceIDs = []
         coordinator.highlightPolyline = nil
         coordinator.rangePolylines = []
         coordinator.endpointAnnotations = []
@@ -521,6 +541,16 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             return pointOffset - 1
         })
         coordinator.hoverInfo = $hoverInfo
+        if coordinator.mainRouteColorOverride != mainRouteColorOverride
+            || coordinator.mainRouteOpacity != mainRouteOpacity {
+            coordinator.mainRouteColorOverride = mainRouteColorOverride
+            coordinator.mainRouteOpacity = mainRouteOpacity
+            for line in coordinator.mainPolylines {
+                guard let renderer = map.renderer(for: line) as? MKPolylineRenderer else { continue }
+                renderer.strokeColor = coordinator.mainStrokeColor(for: line)
+                renderer.setNeedsDisplay()
+            }
+        }
         coordinator.onDeselectFocus = onDeselectFocus
         coordinator.onSelectCue = onSelectCue
         coordinator.onPinDistance = onPinDistance
@@ -532,6 +562,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             coordinator.mainPolylines = []
             coordinator.unpavedOverlay = nil
             coordinator.appliedUnpavedRuns = nil
+            // 참고 코스 경로도 함께 걷어 냈으므로 syncReferenceRoutes가 다시 얹게 한다.
+            coordinator.referencePolylines = []
+            coordinator.appliedReferenceIDs = []
             coordinator.builtPointSignature = signature
             coordinator.highlightSignature = []
             coordinator.highlightPolyline = nil
@@ -557,7 +590,10 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 : []
             guard !drawableTracks.isEmpty,
                   let firstPoint = tracks.first?.first,
-                  let lastPoint = tracks.last?.last else { return }
+                  let lastPoint = tracks.last?.last else {
+                coordinator.syncReferenceRoutes(referenceRoutes, in: map, fitsAdded: false)
+                return
+            }
 
             var polylines: [MKPolyline] = []
             var fitRect = MKMapRect.null
@@ -591,6 +627,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
             map.addOverlays(polylines, level: .aboveRoads)
             coordinator.mainPolylines = polylines
+            // 주 경로에 맞춘 화면을 유지하도록, 다시 얹는 참고 코스에는 화면을 맞추지 않는다.
+            coordinator.syncReferenceRoutes(referenceRoutes, in: map, fitsAdded: false)
             let endpointAnnotations = [
                 EndpointAnnotation(kind: .start, point: firstPoint),
                 EndpointAnnotation(kind: .end, point: lastPoint),
@@ -610,6 +648,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         }
 
         syncUnpaved(map: map, coordinator: coordinator)
+        coordinator.syncReferenceRoutes(referenceRoutes, in: map, fitsAdded: true)
         updateHighlight(map: map, coordinator: coordinator)
         updateCuePoints(map: map, coordinator: coordinator)
         coordinator.syncFocusedCue(in: map, focusedID: focusedCueID)
@@ -698,6 +737,12 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         var routeLineWidth: CGFloat = 3
         var highlightSignature: [Double] = []
         var mainPolylines: [MKPolyline] = []
+        var mainRouteColorOverride: NSColor?
+        var mainRouteOpacity: Double = 1
+        var referencePolylines: [ReferenceRoutePolyline] = []
+        var appliedReferenceIDs: [UUID] = []
+        /// 한 번이라도 받은 참고 코스. 숨겼다가 다시 보일 때 화면을 옮기지 않도록 기억한다.
+        var knownReferenceIDs: Set<UUID> = []
         var highlightPolyline: HighlightPolyline?
         var endpointAnnotations: [EndpointAnnotation] = []
         var cueAnnotations: [CueAnnotation] = []
@@ -863,6 +908,67 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 map.setCenter(annotation.coordinate, animated: true)
             }
             map.selectAnnotation(annotation, animated: true)
+        }
+
+        /// 주 경로 조각의 선 색. 색을 따로 정했으면 그 색, 아니면 경로 색 방식이 정한 색에 투명도를 입힌다.
+        func mainStrokeColor(for polyline: MKPolyline) -> NSColor {
+            let base = mainRouteColorOverride ?? (polyline as? MainRoutePolyline)?.color ?? NSColor.systemOrange
+            return base.withAlphaComponent(base.alphaComponent * mainRouteOpacity)
+        }
+
+        /// 참고 코스 경로를 주 경로 아래에 그린다. 코스가 새로 들어오면 그 코스까지 보이게 화면을 넓힌다.
+        func syncReferenceRoutes(_ routes: [CourseReferenceRoute], in map: MKMapView, fitsAdded: Bool) {
+            let visible = routes.filter(\.isVisible)
+            let ids = visible.map(\.id)
+            let addedIDs = Set(routes.map(\.id)).subtracting(knownReferenceIDs)
+            knownReferenceIDs = Set(routes.map(\.id))
+
+            guard ids != appliedReferenceIDs else {
+                // 보이는 코스가 같으면 선을 다시 얹지 않고 색과 투명도만 바꾼다.
+                let colors = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0.strokeColor) })
+                for line in referencePolylines {
+                    guard let color = colors[line.routeID], color != line.color else { continue }
+                    line.color = color
+                    if let renderer = map.renderer(for: line) as? MKPolylineRenderer {
+                        renderer.strokeColor = color
+                        renderer.setNeedsDisplay()
+                    }
+                }
+                return
+            }
+            appliedReferenceIDs = ids
+            map.removeOverlays(referencePolylines)
+
+            var addedRect = MKMapRect.null
+            // 목록 위쪽 코스가 위에 그려지도록 뒤에서부터 얹는다.
+            referencePolylines = visible.reversed().flatMap { route -> [ReferenceRoutePolyline] in
+                route.pieces.filter { $0.count >= 2 }.map { piece in
+                    let line = ReferenceRoutePolyline(coordinates: piece, count: piece.count)
+                    line.routeID = route.id
+                    line.color = route.strokeColor
+                    if addedIDs.contains(route.id) {
+                        addedRect = addedRect.union(line.boundingMapRect)
+                    }
+                    return line
+                }
+            }
+            // 주 경로와 선택 표시가 늘 위에 오도록 주 경로 바로 아래에 끼워 넣는다.
+            // 사용자 지도 파일 오버레이는 맨 아래에 있으므로 그 위에 온다.
+            for line in referencePolylines {
+                if let bottom = mainPolylines.first {
+                    map.insertOverlay(line, below: bottom)
+                } else {
+                    map.addOverlay(line, level: .aboveRoads)
+                }
+            }
+
+            guard fitsAdded, !addedRect.isNull else { return }
+            var fitRect = addedRect
+            for line in mainPolylines {
+                fitRect = fitRect.union(line.boundingMapRect)
+            }
+            fitRect = fitRect.insetBy(dx: -fitRect.width * 0.1, dy: -fitRect.height * 0.1)
+            map.setVisibleMapRect(fitRect, animated: true)
         }
 
         func syncRangeSelection(
@@ -1105,14 +1211,17 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 return MKOverlayRenderer(overlay: overlay)
             }
             let renderer = MKPolylineRenderer(polyline: polyline)
-            if polyline is RangeSelectionPolyline {
+            if let reference = polyline as? ReferenceRoutePolyline {
+                renderer.strokeColor = reference.color
+                renderer.lineWidth = 3
+            } else if polyline is RangeSelectionPolyline {
                 renderer.strokeColor = NSColor.systemIndigo
                 renderer.lineWidth = 6
             } else if polyline is HighlightPolyline {
                 renderer.strokeColor = NSColor.systemCyan
                 renderer.lineWidth = 5
             } else {
-                renderer.strokeColor = (polyline as? MainRoutePolyline)?.color ?? NSColor.systemOrange
+                renderer.strokeColor = mainStrokeColor(for: polyline)
                 renderer.lineWidth = routeLineWidth
             }
             renderer.lineCap = .round

@@ -11,6 +11,8 @@ struct CourseDocumentView: View {
     @State private var isEditing = false
     @State private var showing3D = false
     @State private var showingShare = false
+    @State private var referenceRoutes: [CourseReferenceRoute] = []
+    @State private var mainRouteStyle = CourseMainRouteStyle()
     @State private var registeredRecentFileURL: URL?
 
     var body: some View {
@@ -27,6 +29,9 @@ struct CourseDocumentView: View {
                 CourseWorkspaceView(
                     course: document.course,
                     container: container,
+                    referenceRoutes: $referenceRoutes,
+                    mainRouteStyle: $mainRouteStyle,
+                    fileURL: fileURL,
                     onEdit: { isEditing = true },
                     onShare: { showingShare = true },
                     onShow3D: { showing3D = true }

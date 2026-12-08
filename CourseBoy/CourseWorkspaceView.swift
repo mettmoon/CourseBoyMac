@@ -9,6 +9,11 @@ import CourseBoyMapFile
 struct CourseWorkspaceView: View {
     @ObservedObject var course: CourseRecord
     var container: AppContainer
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들. 편집 화면을 다녀와도 남도록 문서 뷰가 들고 있다.
+    @Binding var referenceRoutes: [CourseReferenceRoute]
+    /// 본 코스의 지도 선 색과 투명도.
+    @Binding var mainRouteStyle: CourseMainRouteStyle
+    var fileURL: URL? = nil
     var onEdit: () -> Void
     var onShare: () -> Void
     var onShow3D: () -> Void
@@ -23,6 +28,12 @@ struct CourseWorkspaceView: View {
     @State private var zoomResetToken = 0
     /// 설정에서 고른 지도 파일로 구한 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
+    @State private var sidebarTab: SidebarTab = .cuesheet
+
+    private enum SidebarTab: Hashable {
+        case cuesheet
+        case references
+    }
 
     private var selectedCueID: UUID? {
         selectedCueIDs.count == 1 ? selectedCueIDs.first : nil
@@ -68,16 +79,41 @@ struct CourseWorkspaceView: View {
     private func workspace(for course: CourseRecord) -> some View {
         let pts = course.allTrackPoints
         NavigationSplitView {
-            CourseCuesheetSidebar(
-                course: course,
-                selectedCueIDs: $selectedCueIDs,
-                onSelectSectionRange: { selectSectionRange($0) },
-                onVisibilityChange: {
-                    rangeSelection = nil
-                    pinnedDistanceKm = nil
+            VStack(spacing: 0) {
+                Picker("사이드바", selection: $sidebarTab) {
+                    Text("큐시트").tag(SidebarTab.cuesheet)
+                    Text(referenceRoutes.isEmpty ? "겹쳐보기" : "겹쳐보기 \(referenceRoutes.count)")
+                        .tag(SidebarTab.references)
                 }
-            )
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
+                Divider()
+
+                switch sidebarTab {
+                case .cuesheet:
+                    CourseCuesheetSidebar(
+                        course: course,
+                        selectedCueIDs: $selectedCueIDs,
+                        onSelectSectionRange: { selectSectionRange($0) },
+                        onVisibilityChange: {
+                            rangeSelection = nil
+                            pinnedDistanceKm = nil
+                        }
+                    )
+                case .references:
+                    CourseReferenceLayersView(
+                        references: $referenceRoutes,
+                        mainStyle: $mainRouteStyle,
+                        mainTitle: course.title,
+                        hostFileURL: fileURL
+                    )
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
             contentPane(trackPoints: pts, course: course)
         }
@@ -152,7 +188,10 @@ struct CourseWorkspaceView: View {
                     },
                     zoomsToRangeSelection: true,
                     zoomResetToken: zoomResetToken,
-                    surfaceAnalysis: surfaceStatus?.analysis
+                    surfaceAnalysis: surfaceStatus?.analysis,
+                    referenceRoutes: referenceRoutes,
+                    mainRouteColorOverride: mainRouteStyle.color.map { NSColor($0) },
+                    mainRouteOpacity: mainRouteStyle.opacity
                 )
                 Divider()
                 ElevationChartView(

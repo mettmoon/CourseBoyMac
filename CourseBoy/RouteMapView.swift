@@ -16,6 +16,22 @@ final class ReferenceRoutePolyline: MKPolyline {
     var routeID = UUID()
     /// 투명도까지 입힌 선 색.
     var color: NSColor = .systemBlue
+    /// 점선 한 주기를 나눈 칸 가운데 이 코스가 차지하는 칸. 코스마다 칸이 달라 겹친 구간에서 색이 번갈아 보인다.
+    var dashSlot = 0
+    /// 함께 보이는 참고 코스 수. 주 경로가 비쳐 보일 한 칸을 더해 점선 주기를 정한다.
+    var dashSlotCount = 1
+
+    /// 점선 한 칸의 화면 길이(pt).
+    static let dashLength: CGFloat = 4
+
+    /// 주 경로 위에 얹는 점선 모양을 렌더러에 입힌다.
+    func applyDash(to renderer: MKPolylineRenderer) {
+        let dash = Self.dashLength
+        let period = dash * CGFloat(dashSlotCount + 1)
+        renderer.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(period - dash))]
+        renderer.lineDashPhase = period - dash * CGFloat(dashSlot)
+        renderer.lineCap = .butt
+    }
 }
 
 final class RangeEndpointAnnotation: MKPointAnnotation {
@@ -955,7 +971,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             sectionOpacities.indices.contains(index) ? sectionOpacities[index] : 1
         }
 
-        /// 참고 코스 경로를 주 경로 아래에 그린다. 코스가 새로 들어오면 그 코스까지 보이게 화면을 넓힌다.
+        /// 참고 코스 경로를 주 경로 위에 엇갈린 점선으로 그린다. 코스가 새로 들어오면 그 코스까지 보이게 화면을 넓힌다.
         func syncReferenceRoutes(_ routes: [CourseReferenceRoute], in map: MKMapView, fitsAdded: Bool) {
             let visible = routes.filter(\.isVisible)
             let ids = visible.map(\.id)
@@ -988,31 +1004,36 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
             var addedRect = MKMapRect.null
             // 목록 위쪽 코스가 위에 그려지도록 뒤에서부터 얹는다.
+            let slots = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
             referencePolylines = visible.reversed().flatMap { route -> [ReferenceRoutePolyline] in
                 route.pieces.filter { $0.count >= 2 }.map { piece in
                     let line = ReferenceRoutePolyline(coordinates: piece, count: piece.count)
                     line.routeID = route.id
                     line.color = route.strokeColor
+                    line.dashSlot = slots[route.id] ?? 0
+                    line.dashSlotCount = ids.count
                     if addedIDs.contains(route.id) {
                         addedRect = addedRect.union(line.boundingMapRect)
                     }
                     return line
                 }
             }
-            // 주 경로와 선택 표시가 늘 위에 오도록 주 경로 바로 아래에 끼워 넣는다.
-            // 사용자 지도 파일 오버레이는 맨 아래에 있으므로 그 위에 온다.
-            // 화살표는 참고 코스 선들 위, 주 경로 아래에 온다.
+            // 주 경로와 겹치는 구간에서도 보이도록, 점선으로 주 경로 색 선 바로 위에 끼워 넣는다.
+            // 주 경로의 화살표와 선택 표시는 그보다 나중에 얹혀 있으므로 여전히 위에 온다.
+            // 화살표는 참고 코스 선들 위에 온다.
             referenceDirectionPolylines = referencePolylines.map { line in
                 let direction = RouteDirectionPolyline(points: line.points(), count: line.pointCount)
                 direction.referenceRouteID = line.routeID
                 return direction
             }
+            var anchor: MKOverlay? = mainPolylines.last
             for line in referencePolylines + referenceDirectionPolylines {
-                if let bottom = mainPolylines.first {
-                    map.insertOverlay(line, below: bottom)
+                if let below = anchor {
+                    map.insertOverlay(line, above: below)
                 } else {
                     map.addOverlay(line, level: .aboveRoads)
                 }
+                anchor = line
             }
 
             guard fitsAdded, !addedRect.isNull else { return }
@@ -1290,6 +1311,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
             renderer.lineCap = .round
             renderer.lineJoin = .round
+            (polyline as? ReferenceRoutePolyline)?.applyDash(to: renderer)
             return renderer
         }
 

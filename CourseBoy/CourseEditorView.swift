@@ -1123,11 +1123,8 @@ private struct CourseEditorCuesheetSidebar: View {
             Button {
                 colorPopoverSectionID = section.id
             } label: {
-                Circle()
-                    .fill(Color(nsColor: SectionPalette.nsColor(section.colorHex)))
-                    .frame(width: 12, height: 12)
-                    .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 0.5))
-                    .frame(width: 18, height: 20)
+                RouteLineSwatch(color: Color(nsColor: SectionPalette.nsColor(section.colorHex)))
+                    .frame(width: 36, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

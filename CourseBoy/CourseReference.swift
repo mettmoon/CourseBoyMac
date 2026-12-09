@@ -80,37 +80,157 @@ struct CourseSectionLineStyle: Equatable {
     var colorHex: String?
 }
 
-/// 투명도를 퍼센트로 보여 주는 작은 버튼. 누르면 슬라이더가 뜬다.
-struct OpacityPopoverButton: View {
+/// 지도 선을 닮은 색 견본. 선 색과 투명도를 그대로 보여 준다.
+struct RouteLineSwatch: View {
+    /// nil이면 경사도처럼 여러 색으로 칠하는 선이다.
+    var color: Color?
+    var opacity: Double = 1
+
+    private static let gradeColors: [Color] = [.green, .yellow, .orange, .red]
+
+    var body: some View {
+        Capsule()
+            .fill(
+                color.map { AnyShapeStyle($0) }
+                    ?? AnyShapeStyle(LinearGradient(colors: Self.gradeColors, startPoint: .leading, endPoint: .trailing))
+            )
+            .opacity(opacity)
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.2), lineWidth: 0.5))
+            .frame(width: 30, height: 6)
+    }
+}
+
+/// 선 모양 견본 버튼. 누르면 선 색과 투명도를 한곳에서 고르는 팝오버가 뜬다.
+struct RouteLineStyleButton: View {
+    /// nil이면 색을 고를 수 없고(경사도 방식) 투명도만 바꾼다.
+    var color: Binding<Color>?
     @Binding var opacity: Double
+    /// 색 줄 위에 붙이는 설명. 예: "섹션 선 색 (저장되지 않음)".
+    var colorCaption: String = "선 색"
+    /// 색을 고를 수 없을 때 대신 보여 줄 설명.
+    var lockedCaption: String = ""
+
     @State private var isPresented = false
+
+    private var percentText: String { "\(Int((opacity * 100).rounded()))%" }
 
     var body: some View {
         Button {
             isPresented = true
         } label: {
-            Text("\(Int((opacity * 100).rounded()))%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(opacity < 1 ? .primary : .tertiary)
-                .frame(width: 34, alignment: .trailing)
+            RouteLineSwatch(color: color?.wrappedValue, opacity: opacity)
+                .frame(width: 40, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("투명도")
+        .help(color == nil ? "선 투명도 \(percentText)" : "선 색·투명도 \(percentText)")
+        .accessibilityLabel(color == nil ? "선 투명도" : "선 색과 투명도")
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            HStack(spacing: 8) {
-                Image(systemName: "circle.lefthalf.filled")
-                    .foregroundStyle(.secondary)
-                Slider(value: $opacity, in: 0.1...1)
-                    .controlSize(.small)
-                    .frame(width: 140)
-                Text("\(Int((opacity * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 14) {
+                if let color {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(colorCaption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        palette(color)
+                    }
+                } else if !lockedCaption.isEmpty {
+                    Text(lockedCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("투명도")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Slider(value: $opacity, in: 0.1...1)
+                            .controlSize(.small)
+                        Text(percentText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, alignment: .trailing)
+                    }
+                }
             }
-            .padding(12)
+            .padding(14)
+            .frame(width: 300)
         }
+    }
+
+    private func palette(_ color: Binding<Color>) -> some View {
+        let currentHex = RouteColorMode.hex(from: NSColor(color.wrappedValue))
+        return HStack(spacing: 10) {
+            ForEach(SectionPalette.entries) { entry in
+                let isCurrent = entry.hex.caseInsensitiveCompare(currentHex) == .orderedSame
+                Button {
+                    color.wrappedValue = Color(nsColor: SectionPalette.nsColor(entry.hex))
+                } label: {
+                    Circle()
+                        .fill(Color(nsColor: SectionPalette.nsColor(entry.hex)))
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            if isCurrent {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(entry.name)
+                .accessibilityLabel(entry.name)
+            }
+
+            Button {
+                isPresented = false
+                RouteLineColorPanel.shared.show(initial: NSColor(color.wrappedValue)) { picked in
+                    color.wrappedValue = Color(nsColor: picked)
+                }
+            } label: {
+                Image(systemName: "eyedropper")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("다른 색 고르기…")
+            .accessibilityLabel("다른 색 고르기")
+        }
+    }
+}
+
+/// 팔레트에 없는 색을 고를 때 쓰는 시스템 색 패널. 팝오버가 닫힌 뒤에도 고른 색을 이어서 받는다.
+@MainActor
+final class RouteLineColorPanel: NSObject {
+    static let shared = RouteLineColorPanel()
+
+    private var onChange: ((NSColor) -> Void)?
+    private var closeObserver: NSObjectProtocol?
+
+    func show(initial: NSColor, onChange: @escaping (NSColor) -> Void) {
+        let panel = NSColorPanel.shared
+        // 앞서 연결된 대상에 새 색이 들어가지 않게 먼저 끊고 색을 맞춘다.
+        self.onChange = nil
+        panel.showsAlpha = false
+        panel.color = initial
+        panel.setTarget(self)
+        panel.setAction(#selector(colorChanged(_:)))
+        self.onChange = onChange
+
+        if closeObserver == nil {
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onChange = nil }
+            }
+        }
+        panel.orderFront(nil)
+    }
+
+    @objc private func colorChanged(_ sender: NSColorPanel) {
+        onChange?(sender.color)
     }
 }
 
@@ -121,7 +241,7 @@ struct CourseReferenceSectionView: View {
     /// 보고 있는 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
     var hostFileURL: URL?
 
-    private static let rowHeight: CGFloat = 28
+    private static let rowHeight: CGFloat = 32
 
     var body: some View {
         VStack(spacing: 0) {
@@ -165,9 +285,28 @@ struct CourseReferenceSectionView: View {
         }
     }
 
+    /// 색 패널은 행이 빠진 뒤에도 값을 보낼 수 있어, 위치가 아니라 id로 찾아 쓴다.
+    private func colorBinding(id: UUID) -> Binding<Color> {
+        Binding(
+            get: { references.first { $0.id == id }?.color ?? .clear },
+            set: { color in
+                if let index = references.firstIndex(where: { $0.id == id }) { references[index].color = color }
+            }
+        )
+    }
+
+    private func opacityBinding(id: UUID) -> Binding<Double> {
+        Binding(
+            get: { references.first { $0.id == id }?.opacity ?? 1 },
+            set: { opacity in
+                if let index = references.firstIndex(where: { $0.id == id }) { references[index].opacity = opacity }
+            }
+        )
+    }
+
     private func row(_ reference: Binding<CourseReferenceRoute>) -> some View {
         let route = reference.wrappedValue
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Button {
                 reference.wrappedValue.isVisible.toggle()
             } label: {
@@ -179,10 +318,11 @@ struct CourseReferenceSectionView: View {
             .buttonStyle(.plain)
             .help(route.isVisible ? "숨기기" : "보이기")
 
-            ColorPicker("선 색", selection: reference.color, supportsOpacity: false)
-                .labelsHidden()
-                .frame(width: 28)
-                .help("선 색")
+            RouteLineStyleButton(
+                color: colorBinding(id: route.id),
+                opacity: opacityBinding(id: route.id)
+            )
+            .disabled(!route.isVisible)
 
             Text(route.title)
                 .lineLimit(1)
@@ -191,9 +331,6 @@ struct CourseReferenceSectionView: View {
                 .help(route.fileURL.path)
 
             Spacer(minLength: 4)
-
-            OpacityPopoverButton(opacity: reference.opacity)
-                .disabled(!route.isVisible)
 
             Button {
                 references.removeAll { $0.id == route.id }
@@ -207,7 +344,7 @@ struct CourseReferenceSectionView: View {
             .help("빼기")
         }
         .frame(height: Self.rowHeight)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 6)
     }
 
     @MainActor

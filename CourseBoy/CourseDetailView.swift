@@ -143,7 +143,7 @@ struct CourseSectionListView: View {
     @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
     @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
 
-    private static let rowHeight: CGFloat = 28
+    private static let rowHeight: CGFloat = 32
 
     /// 실제로 칠하는 방식. 노면을 골랐어도 노면 정보가 없으면 지도처럼 섹션 색이다.
     private var routeColor: Binding<RouteColorMode> {
@@ -284,7 +284,7 @@ struct CourseSectionListView: View {
     ) -> some View {
         let isHidden = course.isEffectivelyHidden(section)
         let mode = routeColor.wrappedValue
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Button {
                 course.toggleTemporaryHidden(section.id)
                 onVisibilityChange()
@@ -297,24 +297,14 @@ struct CourseSectionListView: View {
             .buttonStyle(.plain)
             .help(isHidden ? "섹션 보이기 (저장되지 않음)" : "섹션 가리기 (저장되지 않음)")
 
-            if mode == .grade {
-                // 경사도 방식은 경사에 따라 칠하므로 색을 고를 수 없다.
-                Circle()
-                    .fill(Color(nsColor: SectionPalette.nsColor(styles[section.id]?.colorHex ?? colorHex)))
-                    .frame(width: 12, height: 12)
-                    .overlay(Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 0.5))
-                    .frame(width: 28)
-                    .help("경사도 방식에서는 색을 바꿀 수 없습니다")
-            } else {
-                ColorPicker(
-                    "선 색",
-                    selection: colorBinding(sectionID: section.id, fileHex: colorHex),
-                    supportsOpacity: false
-                )
-                .labelsHidden()
-                .frame(width: 28)
-                .help(mode == .section ? "섹션 선 색 (저장되지 않음)" : "\(mode.label) 방식의 선 색 (모든 섹션 공통)")
-            }
+            // 경사도 방식은 경사에 따라 칠하므로 색을 고를 수 없고 투명도만 바꾼다.
+            RouteLineStyleButton(
+                color: mode == .grade ? nil : colorBinding(sectionID: section.id, fileHex: colorHex),
+                opacity: opacityBinding(sectionID: section.id),
+                colorCaption: mode == .section ? "섹션 선 색 (저장되지 않음)" : "\(mode.label) 방식의 선 색 (모든 섹션 공통)",
+                lockedCaption: "경사도 방식에서는 색을 바꿀 수 없습니다"
+            )
+            .disabled(isHidden)
 
             Button {
                 if let range, range.upperBound > range.lowerBound {
@@ -338,12 +328,9 @@ struct CourseSectionListView: View {
             .buttonStyle(.plain)
             .disabled(isHidden || range == nil)
             .help(isHidden ? "" : "이 섹션을 구간으로 선택")
-
-            OpacityPopoverButton(opacity: opacityBinding(sectionID: section.id))
-                .disabled(isHidden)
         }
         .frame(height: Self.rowHeight)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 6)
     }
 }
 

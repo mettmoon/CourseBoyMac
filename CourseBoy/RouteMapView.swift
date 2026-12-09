@@ -565,6 +565,11 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 renderer.strokeColor = coordinator.mainStrokeColor(for: line)
                 renderer.setNeedsDisplay()
             }
+            for line in coordinator.directionPolylines {
+                guard let renderer = map.renderer(for: line) as? RouteDirectionRenderer else { continue }
+                renderer.opacity = coordinator.sectionOpacity(at: line.sectionIndex)
+                renderer.setNeedsDisplay()
+            }
         }
         coordinator.onDeselectFocus = onDeselectFocus
         coordinator.onSelectCue = onSelectCue
@@ -575,6 +580,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             map.removeOverlays(map.routeOverlays)
             map.removeAnnotations(map.annotations)
             coordinator.mainPolylines = []
+            coordinator.directionPolylines = []
+            coordinator.referenceDirectionPolylines = []
             coordinator.unpavedOverlay = nil
             coordinator.appliedUnpavedRuns = nil
             // 참고 코스 경로도 함께 걷어 냈으므로 syncReferenceRoutes가 다시 얹게 한다.
@@ -611,10 +618,14 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
 
             var polylines: [MKPolyline] = []
+            var directionPolylines: [RouteDirectionPolyline] = []
             var fitRect = MKMapRect.null
             // 섹션 순서대로 추가하므로 뒤쪽 섹션일수록 위에 그려진다(편집 화면과 같은 z-순서).
             for (index, points) in drawableTracks.enumerated() {
                 let coords = points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                let direction = RouteDirectionPolyline.make(coords)
+                direction.sectionIndex = index
+                directionPolylines.append(direction)
                 if routeColorMode == .grade {
                     // 섹션마다 경사도 구간을 나눠, 구간마다 그 경사 색의 선을 긋는다.
                     for run in RouteGradeColoring.runs(for: points) {
@@ -644,6 +655,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
             map.addOverlays(polylines, level: .aboveRoads)
             coordinator.mainPolylines = polylines
+            // 화살표만 그리는 오버레이. 색 선보다 나중에 추가해 위에 그려지게 한다.
+            map.addOverlays(directionPolylines, level: .aboveRoads)
+            coordinator.directionPolylines = directionPolylines
             // 주 경로에 맞춘 화면을 유지하도록, 다시 얹는 참고 코스에는 화면을 맞추지 않는다.
             coordinator.syncReferenceRoutes(referenceRoutes, in: map, fitsAdded: false)
             let endpointAnnotations = [
@@ -754,8 +768,11 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         var routeLineWidth: CGFloat = 3
         var highlightSignature: [Double] = []
         var mainPolylines: [MKPolyline] = []
+        /// 주 경로의 진행 방향 화살표. 섹션마다 하나씩, 색 선과 비포장 점선 위에 그린다.
+        var directionPolylines: [RouteDirectionPolyline] = []
         var sectionOpacities: [Double] = []
         var referencePolylines: [ReferenceRoutePolyline] = []
+        var referenceDirectionPolylines: [RouteDirectionPolyline] = []
         var appliedReferenceIDs: [UUID] = []
         /// 한 번이라도 받은 참고 코스. 숨겼다가 다시 보일 때 화면을 옮기지 않도록 기억한다.
         var knownReferenceIDs: Set<UUID> = []
@@ -930,9 +947,12 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         func mainStrokeColor(for polyline: MKPolyline) -> NSColor {
             let main = polyline as? MainRoutePolyline
             let base = main?.color ?? NSColor.systemOrange
-            let index = main?.sectionIndex ?? 0
-            let opacity = sectionOpacities.indices.contains(index) ? sectionOpacities[index] : 1
+            let opacity = sectionOpacity(at: main?.sectionIndex ?? 0)
             return base.withAlphaComponent(base.alphaComponent * opacity)
+        }
+
+        func sectionOpacity(at index: Int) -> Double {
+            sectionOpacities.indices.contains(index) ? sectionOpacities[index] : 1
         }
 
         /// 참고 코스 경로를 주 경로 아래에 그린다. 코스가 새로 들어오면 그 코스까지 보이게 화면을 넓힌다.
@@ -953,10 +973,18 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                         renderer.setNeedsDisplay()
                     }
                 }
+                for line in referenceDirectionPolylines {
+                    guard let id = line.referenceRouteID, let color = colors[id],
+                          let renderer = map.renderer(for: line) as? RouteDirectionRenderer,
+                          renderer.opacity != color.alphaComponent else { continue }
+                    renderer.opacity = color.alphaComponent
+                    renderer.setNeedsDisplay()
+                }
                 return
             }
             appliedReferenceIDs = ids
             map.removeOverlays(referencePolylines)
+            map.removeOverlays(referenceDirectionPolylines)
 
             var addedRect = MKMapRect.null
             // 목록 위쪽 코스가 위에 그려지도록 뒤에서부터 얹는다.
@@ -973,7 +1001,13 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
             // 주 경로와 선택 표시가 늘 위에 오도록 주 경로 바로 아래에 끼워 넣는다.
             // 사용자 지도 파일 오버레이는 맨 아래에 있으므로 그 위에 온다.
-            for line in referencePolylines {
+            // 화살표는 참고 코스 선들 위, 주 경로 아래에 온다.
+            referenceDirectionPolylines = referencePolylines.map { line in
+                let direction = RouteDirectionPolyline(points: line.points(), count: line.pointCount)
+                direction.referenceRouteID = line.routeID
+                return direction
+            }
+            for line in referencePolylines + referenceDirectionPolylines {
                 if let bottom = mainPolylines.first {
                     map.insertOverlay(line, below: bottom)
                 } else {
@@ -1225,6 +1259,17 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
             if let unpaved = overlay as? CourseUnpavedMultiPolyline {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
+            }
+            if let direction = overlay as? RouteDirectionPolyline {
+                if let id = direction.referenceRouteID {
+                    let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: 3)
+                    let color = referencePolylines.first { $0.routeID == id }?.color
+                    renderer.opacity = color?.alphaComponent ?? 1
+                    return renderer
+                }
+                let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: routeLineWidth)
+                renderer.opacity = sectionOpacity(at: direction.sectionIndex)
+                return renderer
             }
             guard let polyline = overlay as? MKPolyline else {
                 return MKOverlayRenderer(overlay: overlay)

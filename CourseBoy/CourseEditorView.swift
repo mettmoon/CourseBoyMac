@@ -2083,6 +2083,8 @@ struct CourseEditMapView: NSViewRepresentable {
         var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
         weak var mapView: MKMapView?
         private var unpavedOverlay: CourseUnpavedMultiPolyline?
+        /// 보이는 섹션마다 하나씩 얹는 진행 방향 화살표.
+        private var directionPolylines: [RouteDirectionPolyline] = []
         private var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
 
         /// 코스 선 두께. 노면 방식은 흰 점선이 들어가도록 더 굵게 긋는다.
@@ -2197,6 +2199,14 @@ struct CourseEditMapView: NSViewRepresentable {
                     map.addOverlay(polyline, level: .aboveRoads)
                 }
             }
+            // 진행 방향 화살표. 섹션마다 구간(leg)을 이어 한 줄로 만들어, 모든 색 선 위에 그린다.
+            directionPolylines = draft.sections.filter { !$0.isHidden }.compactMap { section in
+                let coords = section.legs.flatMap { leg in
+                    leg.trackPoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                }
+                return coords.count >= 2 ? RouteDirectionPolyline.make(coords) : nil
+            }
+            map.addOverlays(directionPolylines, level: .aboveRoads)
             if showsActiveSection {
                 for cue in draft.cuePoints where cue.lat != 0 || cue.lon != 0 {
                     map.addAnnotation(CuePointAnnotation(cue: cue))
@@ -2240,8 +2250,10 @@ struct CourseEditMapView: NSViewRepresentable {
                 trackPoints: draft.allCourseTrackPoints,
                 breakAfter: breaks
             ) else { return }
-            // 코스 선보다 위, 구간 선택 선보다 아래에 둔다.
-            if let range = rangePolyline {
+            // 코스 선보다 위, 방향 화살표와 구간 선택 선보다 아래에 둔다.
+            if let direction = directionPolylines.first {
+                map.insertOverlay(overlay, below: direction)
+            } else if let range = rangePolyline {
                 map.insertOverlay(overlay, below: range)
             } else {
                 map.addOverlay(overlay, level: .aboveRoads)
@@ -3073,6 +3085,9 @@ struct CourseEditMapView: NSViewRepresentable {
             }
             if let unpaved = overlay as? CourseUnpavedMultiPolyline {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
+            }
+            if let direction = overlay as? RouteDirectionPolyline {
+                return RouteDirectionRenderer(polyline: direction, routeLineWidth: routeLineWidth)
             }
             if let poly = overlay as? RangeSelectionPolyline {
                 let r = MKPolylineRenderer(polyline: poly)

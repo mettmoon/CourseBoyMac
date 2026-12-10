@@ -7,7 +7,7 @@
       "location" : "https://github.com/mettmoon/CourseBoyKit",
       "state" : {
         "branch" : "main",
-        "revision" : "4307f51c57cb85a60d4a237dc3f3d2830f5552ff"
+        "revision" : "5f20d03787806fa82ead6d9d3d321faee5047aca"
       }
     },
     {
@@ -25,7 +25,7 @@
       "location" : "https://github.com/mettmoon/CourseBoyPreviewCore",
       "state" : {
         "branch" : "main",
-        "revision" : "33da0c49e55f169687f7a0e92260784a84036c45"
+        "revision" : "d56e454b9549d74d1a3061a329005e140180c632"
       }
     }
   ],

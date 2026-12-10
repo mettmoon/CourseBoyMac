@@ -642,10 +642,10 @@ struct CourseEditorView: View {
         let gclass = Classification.gradeClass(value: avgGrade)
         let category = climbCategory(forAverageGrade: avgGrade, lengthKm: lengthKm)
 
-        // 시작 PointType — 오르막일 때만 카테고리, 아니면 Sprint
+        // 시작 PointType — 오르막일 때만 카테고리(없으면 Sprint), 평지·내리막은 Generic
         let startType = (gclass == .up)
             ? Classification.startPointType(category)
-            : "Sprint"
+            : "Generic"
         // 종료 PointType — 사양: 'Segment End' 라벨. 시각적으로는 정상/계곡 핀이 자연스럽다.
         let endType = (gclass == .down) ? "Valley" : "Summit"
 

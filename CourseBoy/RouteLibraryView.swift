@@ -13,8 +13,15 @@ struct RouteLibraryItem: Identifiable {
     var stravaURL: URL { URL(string: "https://www.strava.com/routes/\(id)")! }
 }
 
+enum RouteLibraryTab: Hashable {
+    /// Strava 내 경로
+    case myRoutes
+    /// 내 경로 목록에 없는 다운로드 경로
+    case others
+}
+
 /// 코스로 만들 경로를 고르는 별도 윈도우.
-/// Strava 내 경로와 다운로드한 경로를 한 목록으로 보여주고, 행 버튼은 상태에 따라
+/// Strava 내 경로와 그 목록에 없는 다운로드 경로를 탭으로 나눠 보여주고, 행 버튼은 상태에 따라
 /// "다운로드" → (구간 정보 수집 중) → "코스 만들기"로 바뀐다.
 struct RouteLibraryView: View {
     @Environment(\.openWindow) private var openWindow
@@ -24,26 +31,33 @@ struct RouteLibraryView: View {
 
     @State private var loader = MyRoutesLoader()
     @State private var searchText = ""
+    @State private var tab: RouteLibraryTab = .myRoutes
     @State private var isLoggedIn = !AppSettings.cookie.isEmpty
     @State private var showingURLImport = false
     @State private var showingLogin = false
     @State private var pendingDelete: RouteLibraryItem?
 
-    /// 내 경로 목록에 없는 다운로드 경로(최근 다운로드 순)를 위에, 그 아래 Strava 내 경로 순서대로.
-    private var items: [RouteLibraryItem] {
+    /// "내 경로" 탭: Strava 내 경로를 Strava 가 준 순서대로. 다운로드한 경로는 그 자리에 상태만 붙는다.
+    private var myRouteItems: [RouteLibraryItem] {
         var localByID: [String: Route] = [:]
         for route in routeVM.routes where localByID[route.id] == nil { localByID[route.id] = route }
 
         var seen = Set<String>()
-        var remoteItems: [RouteLibraryItem] = []
+        var result: [RouteLibraryItem] = []
         for route in loader.routes where seen.insert(route.id).inserted {
-            remoteItems.append(RouteLibraryItem(id: route.id, remote: route, local: localByID[route.id]))
+            result.append(RouteLibraryItem(id: route.id, remote: route, local: localByID[route.id]))
         }
-        var localOnly: [RouteLibraryItem] = []
+        return result
+    }
+
+    /// "그 외 다운로드" 탭: 불러온 내 경로 목록에 없는 다운로드 경로를 최근 다운로드 순으로.
+    private var otherItems: [RouteLibraryItem] {
+        var seen = Set(loader.routes.map(\.id))
+        var result: [RouteLibraryItem] = []
         for route in routeVM.routes where seen.insert(route.id).inserted {
-            localOnly.append(RouteLibraryItem(id: route.id, remote: nil, local: route))
+            result.append(RouteLibraryItem(id: route.id, remote: nil, local: route))
         }
-        return localOnly + remoteItems
+        return result
     }
 
     private func filtered(_ items: [RouteLibraryItem]) -> [RouteLibraryItem] {
@@ -78,18 +92,36 @@ struct RouteLibraryView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
 
+            Picker("목록", selection: $tab) {
+                Text("내 경로").tag(RouteLibraryTab.myRoutes)
+                Text(otherCount > 0 ? "그 외 다운로드 \(otherCount)" : "그 외 다운로드")
+                    .tag(RouteLibraryTab.others)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+
             Divider()
             content
         }
         .frame(minWidth: 440, idealWidth: 520, minHeight: 420, idealHeight: 640)
         .navigationTitle("코스로 만들 경로")
         .task { await routeVM.reconcile() }
-        .task { await routeVM.load() }
+        .task {
+            await routeVM.load()
+            // 로그인 전에는 내 경로를 볼 수 없으니, 다운로드한 경로가 있으면 그 탭부터 보여준다.
+            if !isLoggedIn && !routeVM.routes.isEmpty { tab = .others }
+        }
         .task {
             if isLoggedIn { await loader.loadFirstPageIfNeeded() }
         }
         .sheet(isPresented: $showingURLImport) {
-            URLImportView { download($0) }
+            URLImportView { route in
+                download(route)
+                // 내 경로 목록에 없는 경로면 다운로드 진행이 보이도록 그 탭으로 옮긴다.
+                if !loader.routes.contains(where: { $0.id == route.id }) { tab = .others }
+            }
         }
         .sheet(isPresented: $showingLogin, onDismiss: loginDismissed) {
             StravaLoginView { value, csrf in
@@ -121,12 +153,22 @@ struct RouteLibraryView: View {
 
     // MARK: - 목록
 
+    private var otherCount: Int { otherItems.count }
+
     @ViewBuilder
     private var content: some View {
-        let all = items
+        let all = tab == .myRoutes ? myRouteItems : otherItems
         let shown = filtered(all)
         if all.isEmpty {
-            emptyState
+            if tab == .myRoutes {
+                emptyState
+            } else {
+                ContentUnavailableView {
+                    Label("경로 없음", systemImage: "bicycle")
+                } description: {
+                    Text("내 경로 목록에 없는 다운로드 경로가 여기에 모여요.\nURL로 가져온 경로가 대표적이에요.")
+                }
+            }
         } else if shown.isEmpty {
             ContentUnavailableView.search(text: searchText)
         } else {
@@ -141,7 +183,8 @@ struct RouteLibraryView: View {
                     )
                     .contextMenu { contextMenu(for: item) }
                 }
-                footer
+                // 로그인 안내·더 보기는 Strava 내 경로에만 해당한다.
+                if tab == .myRoutes { footer }
             }
         }
     }

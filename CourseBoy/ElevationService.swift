@@ -84,8 +84,12 @@ actor ElevationService {
         }
     }
 
+    /// 지도 파일에서 읽은 고도를 고르게 펼 때 섞는 범위(앞뒤 각각). DEM 격자(30~60m) 한두 칸이다.
+    private let mapFileSmoothingHalfWidthKm = 0.05
+
     /// 지도 파일의 DEM에서 모든 점의 고도를 읽는다. 파일 안에서 읽으므로 표본을 고르지 않는다.
     /// DEM이 덮지 않는 점이 하나라도 있는 구간은 nil을 돌려준다.
+    /// DEM이 1m 단위라 생기는 잔 계단은 이어진 구간끼리 묶어 경로 거리 기준으로 고르게 편다.
     private func readElevations(
         _ segments: [[TrackPointCodable]],
         from file: MapFile
@@ -94,17 +98,49 @@ actor ElevationService {
         guard let elevations = await MapFileStore.shared.elevations(for: points, from: file) else {
             return segments.map { _ in nil }
         }
+        var results: [[TrackPointCodable]?] = segments.map { _ in nil }
+        // 끝점과 다음 시작점이 맞닿은 구간은 한 줄로 이어서 평활화한다. 이음매에서 값이 어긋나지 않는다.
+        var chain: [(segment: Int, offset: Int)] = []
         var offset = 0
-        return segments.map { segment in
-            defer { offset += segment.count }
-            var result = segment
-            for index in result.indices {
-                // 다른 소스의 값과 자릿수를 맞춰 0.1m까지만 둔다.
-                guard let elevation = elevations[offset + index] else { return nil }
-                result[index].ele = (elevation * 10).rounded() / 10
+        func flush() {
+            defer { chain = [] }
+            var raw: [Double] = []
+            var km: [Double] = []
+            var distance = 0.0
+            var previous: TrackPointCodable?
+            for entry in chain {
+                for (index, point) in segments[entry.segment].enumerated() {
+                    guard let elevation = elevations[entry.offset + index] else { return }
+                    if let previous {
+                        distance += Geo.haversineKm(previous.lat, previous.lon, point.lat, point.lon)
+                    }
+                    raw.append(elevation)
+                    km.append(distance)
+                    previous = point
+                }
             }
-            return result
+            let smoothed = ElevationSmoothing.smoothed(raw, km: km, halfWidthKm: mapFileSmoothingHalfWidthKm)
+            var cursor = 0
+            for entry in chain {
+                var points = segments[entry.segment]
+                for index in points.indices {
+                    // 다른 소스의 값과 자릿수를 맞춰 0.1m까지만 둔다.
+                    points[index].ele = (smoothed[cursor] * 10).rounded() / 10
+                    cursor += 1
+                }
+                results[entry.segment] = points
+            }
         }
+        for (index, segment) in segments.enumerated() {
+            if let last = chain.last.flatMap({ segments[$0.segment].last }), let first = segment.first,
+               Geo.haversineKm(last.lat, last.lon, first.lat, first.lon) > 0.001 {
+                flush()
+            }
+            chain.append((index, offset))
+            offset += segment.count
+        }
+        flush()
+        return results
     }
 
     // MARK: - Private

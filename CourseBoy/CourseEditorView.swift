@@ -916,18 +916,6 @@ private struct CourseEditorCuesheetSidebar: View {
                             onDelete: { deleteCue(cue.id) }
                         )
                         .tag(cue.id)
-                        .contextMenu {
-                            Button {
-                                onEditCue(cue.id)
-                            } label: {
-                                Label("수정", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                deleteCue(cue.id)
-                            } label: {
-                                Label("삭제", systemImage: "trash")
-                            }
-                        }
                     }
                     .onDelete { offsets in
                         // sortedCues 기준 offset → draft.cuePoints의 실제 idx 매핑
@@ -937,6 +925,24 @@ private struct CourseEditorCuesheetSidebar: View {
                         })
                         draft.removeCuePoints(at: realOffsets)
                     }
+                }
+                // 우클릭 메뉴와 더블클릭(primaryAction)을 List 수준에서 처리한다.
+                // 행에 onTapGesture(count: 2)를 달면 단일 클릭 선택이 늦어진다.
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let id = ids.first {
+                        Button {
+                            onEditCue(id)
+                        } label: {
+                            Label("수정", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            deleteCue(id)
+                        } label: {
+                            Label("삭제", systemImage: "trash")
+                        }
+                    }
+                } primaryAction: { ids in
+                    if let id = ids.first { onEditCue(id) }
                 }
             }
         }

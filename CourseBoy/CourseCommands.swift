@@ -28,13 +28,19 @@ struct CourseCommands: Commands {
 
             // 편집 중인 코스 전체의 고도를 고른 소스에서 다시 받아 덮어쓴다.
             // 소스는 설정에서 추가한 지도 파일 중 DEM이 있는 것들, 그리고 온라인 소스다.
+            // 지도 파일은 평활화 세기를 골라 새로고침한다.
             Menu("고도 새로고침") {
                 let mapFiles = ElevationSource.mapFiles
                 if !mapFiles.isEmpty {
                     Section("지도 파일") {
-                        ForEach(mapFiles) { source in
-                            Button(source.menuTitle) {
-                                elevationHandler?.refresh(source)
+                        ForEach(mapFiles) { file in
+                            Menu(file.name) {
+                                ForEach(ElevationSmoothing.Level.allCases) { level in
+                                    let source = ElevationSource.mapFile(file, smoothing: level)
+                                    Button(source.menuTitle) {
+                                        elevationHandler?.refresh(source)
+                                    }
+                                }
                             }
                         }
                     }

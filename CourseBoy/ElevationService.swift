@@ -4,21 +4,21 @@ import CourseBoyMapFile
 
 /// 고도를 다시 받아 올 수 있는 소스. '코스 > 고도 새로고침' 메뉴에 나온다.
 enum ElevationSource: Identifiable, Equatable, Sendable {
-    /// 설정에서 추가한 지도 파일의 수치표고모델(DEM). 네트워크 없이 읽는다.
-    case mapFile(MapFile)
+    /// 설정에서 추가한 지도 파일의 수치표고모델(DEM). 네트워크 없이 읽고, 고른 세기로 평활화한다.
+    case mapFile(MapFile, smoothing: ElevationSmoothing.Level)
     /// Open-Meteo Elevation API(Copernicus DEM GLO-90).
     case openMeteo
 
     var id: String {
         switch self {
-        case .mapFile(let file): return "mapFile-\(file.id.uuidString)"
+        case .mapFile(let file, let smoothing): return "mapFile-\(file.id.uuidString)-\(smoothing.rawValue)"
         case .openMeteo: return "openMeteo"
         }
     }
 
     var menuTitle: String {
         switch self {
-        case .mapFile(let file): return file.name
+        case .mapFile(_, let smoothing): return smoothing.menuTitle
         case .openMeteo: return "Open-Meteo (약 90m 격자)"
         }
     }
@@ -32,8 +32,8 @@ enum ElevationSource: Identifiable, Equatable, Sendable {
     }
 
     /// 고도를 읽을 수 있는 지도 파일들. 메뉴에서 온라인 소스보다 앞에 둔다.
-    @MainActor static var mapFiles: [ElevationSource] {
-        MapFileStore.shared.elevationFiles.map(ElevationSource.mapFile)
+    @MainActor static var mapFiles: [MapFile] {
+        MapFileStore.shared.elevationFiles
     }
 }
 
@@ -79,20 +79,19 @@ actor ElevationService {
         from source: ElevationSource
     ) async -> [[TrackPointCodable]?] {
         switch source {
-        case .mapFile(let file): return await readElevations(segments, from: file)
+        case .mapFile(let file, let smoothing):
+            return await readElevations(segments, from: file, smoothing: smoothing)
         case .openMeteo: return await resolve(segments, overwrite: true)
         }
     }
-
-    /// 지도 파일에서 읽은 고도를 고르게 펼 때 섞는 범위(앞뒤 각각). DEM 격자(30~60m) 한두 칸이다.
-    private let mapFileSmoothingHalfWidthKm = 0.05
 
     /// 지도 파일의 DEM에서 모든 점의 고도를 읽는다. 파일 안에서 읽으므로 표본을 고르지 않는다.
     /// DEM이 덮지 않는 점이 하나라도 있는 구간은 nil을 돌려준다.
     /// DEM이 1m 단위라 생기는 잔 계단은 이어진 구간끼리 묶어 경로 거리 기준으로 고르게 편다.
     private func readElevations(
         _ segments: [[TrackPointCodable]],
-        from file: MapFile
+        from file: MapFile,
+        smoothing: ElevationSmoothing.Level
     ) async -> [[TrackPointCodable]?] {
         let points = segments.flatMap { $0.map { GeoPoint(lat: $0.lat, lon: $0.lon) } }
         guard let elevations = await MapFileStore.shared.elevations(for: points, from: file) else {
@@ -119,7 +118,7 @@ actor ElevationService {
                     previous = point
                 }
             }
-            let smoothed = ElevationSmoothing.smoothed(raw, km: km, halfWidthKm: mapFileSmoothingHalfWidthKm)
+            let smoothed = ElevationSmoothing.smoothed(raw, km: km, halfWidthKm: smoothing.halfWidthKm)
             var cursor = 0
             for entry in chain {
                 var points = segments[entry.segment]

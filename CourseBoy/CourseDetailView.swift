@@ -50,10 +50,11 @@ struct CourseCuesheetSidebar: View {
             HStack {
                 Text("큐시트")
                     .font(.subheadline.bold())
-                Spacer()
                 Text("\(course.cuePoints.count)개")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Spacer()
+                CuesheetVisibilityButton()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

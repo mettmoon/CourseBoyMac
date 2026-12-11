@@ -21,6 +21,7 @@ struct CourseWorkspaceView: View {
     @State private var highlightPoints: [TrackPoint] = []
     @State private var hoverInfo: RouteHoverInfo?
     @State private var selectedCueIDs: Set<UUID> = []
+    @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
     @State private var rangeSelection: ChartRangeSelection?
     @State private var pinnedDistanceKm: Double?
     @State private var isInspectorPresented = true
@@ -153,7 +154,7 @@ struct CourseWorkspaceView: View {
                     sectionTrackPoints: course.adjustedSectionTrackPoints,
                     sectionColorHexes: displaySectionColorHexes,
                     highlightPoints: highlightPoints,
-                    cuePoints: course.cuePoints,
+                    cuePoints: showsCuesheet ? course.cuePoints : [],
                     focusedCueID: selectedCueID,
                     onDeselectFocus: {
                         selectedCueIDs.removeAll()
@@ -232,7 +233,8 @@ struct CourseWorkspaceView: View {
     }
 
     private func markers(for pts: [TrackPoint], course: CourseRecord) -> [ElevationMarker] {
-        course.cuePoints.compactMap { cue in
+        guard showsCuesheet else { return [] }
+        return course.cuePoints.compactMap { cue in
             guard let idx = cueTrackIndex(cue, in: pts) else { return nil }
             return ElevationMarker(
                 id: cue.id.uuidString,

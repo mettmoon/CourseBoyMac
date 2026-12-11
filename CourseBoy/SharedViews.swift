@@ -446,3 +446,26 @@ extension View {
         }
     }
 }
+
+// MARK: - 큐시트 표시
+
+/// 지도와 고도 그래프에 큐시트 표시를 그릴지 정하는 앱 설정. 보기·편집 화면이 함께 쓴다.
+enum CuesheetDisplay {
+    static let showsStorageKey = "cuesheet.showsOnMap"
+}
+
+/// 큐시트 헤더의 눈 버튼. 지도와 고도 그래프의 큐시트 표시를 켜고 끈다. 목록은 그대로 둔다.
+struct CuesheetVisibilityButton: View {
+    @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
+
+    var body: some View {
+        Button {
+            showsCuesheet.toggle()
+        } label: {
+            Image(systemName: showsCuesheet ? "eye" : "eye.slash")
+                .foregroundStyle(showsCuesheet ? .secondary : .tertiary)
+        }
+        .buttonStyle(.borderless)
+        .help(showsCuesheet ? "지도와 고도 그래프에서 큐시트 가리기" : "지도와 고도 그래프에 큐시트 보이기")
+    }
+}

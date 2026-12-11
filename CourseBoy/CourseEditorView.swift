@@ -100,6 +100,7 @@ struct CourseEditorView: View {
     /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
+    @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
@@ -354,6 +355,7 @@ struct CourseEditorView: View {
                         routeColorMode: routeColorMode,
                         sectionOpacities: sectionStyles.compactMapValues { $0.opacity == 1 ? nil : $0.opacity },
                         unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
+                        showsCues: showsCuesheet,
                         routingProfile: routeProfile.wrappedValue,
                         toolState: toolState,
                         editTool: toolState.tool,
@@ -659,7 +661,8 @@ struct CourseEditorView: View {
     }
 
     private func elevationMarkers() -> [ElevationMarker] {
-        draft.allCourseCuePoints.compactMap { cue in
+        guard showsCuesheet else { return [] }
+        return draft.allCourseCuePoints.compactMap { cue in
             guard cue.lat != 0 || cue.lon != 0 else { return nil }
             return ElevationMarker(
                 id: cue.id.uuidString,
@@ -946,6 +949,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                CuesheetVisibilityButton()
                 Button(action: { showAddSheet = true }) {
                     Image(systemName: "plus")
                 }
@@ -2016,6 +2020,8 @@ struct CourseEditMapView: NSViewRepresentable {
     var sectionOpacities: [UUID: Double] = [:]
     /// 노면 표시를 켰을 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
+    /// 큐시트 핀을 지도에 그릴지.
+    var showsCues: Bool = true
     var routingProfile: OSRMRouteProfile = .defaultProfile
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
     var toolState: CourseEditToolState
@@ -2109,6 +2115,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.routingProfile = routingProfile
         context.coordinator.routeColorMode = routeColorMode
         context.coordinator.drawsSurface = unpavedRuns != nil
+        context.coordinator.showsCues = showsCues
         context.coordinator.sectionOpacities = sectionOpacities
         context.coordinator.toolState = toolState
         context.coordinator.onBladeSplit = onBladeSplit
@@ -2143,6 +2150,7 @@ struct CourseEditMapView: NSViewRepresentable {
         var routeColorMode: RouteColorMode = .section
         /// 비포장 점선을 긋는지. 그으면 코스 선을 더 굵게 긋는다.
         var drawsSurface = false
+        var showsCues = true
         var sectionOpacities: [UUID: Double] = [:]
         /// 지도의 선에 마지막으로 입힌 불투명도.
         private var appliedSectionOpacities: [UUID: Double] = [:]
@@ -2211,7 +2219,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(legs)"
             }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
-            let cueSig = draft.cuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
+            let cueSig = !showsCues ? "hidden" : draft.cuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else { return }
             builtRouteSignature = sig
@@ -2279,7 +2287,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 directionSectionIDs.append(section.id)
             }
             map.addOverlays(directionPolylines, level: .aboveRoads)
-            if showsActiveSection {
+            if showsActiveSection, showsCues {
                 for cue in draft.cuePoints where cue.lat != 0 || cue.lon != 0 {
                     map.addAnnotation(CuePointAnnotation(cue: cue))
                 }

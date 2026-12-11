@@ -1,5 +1,41 @@
 import Foundation
 import CourseBoyKit
+import CourseBoyMapFile
+
+/// 고도를 다시 받아 올 수 있는 소스. '코스 > 고도 새로고침' 메뉴에 나온다.
+enum ElevationSource: Identifiable, Equatable, Sendable {
+    /// 설정에서 추가한 지도 파일의 수치표고모델(DEM). 네트워크 없이 읽는다.
+    case mapFile(MapFile)
+    /// Open-Meteo Elevation API(Copernicus DEM GLO-90).
+    case openMeteo
+
+    var id: String {
+        switch self {
+        case .mapFile(let file): return "mapFile-\(file.id.uuidString)"
+        case .openMeteo: return "openMeteo"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .mapFile(let file): return file.name
+        case .openMeteo: return "Open-Meteo (약 90m 격자)"
+        }
+    }
+
+    /// 실패했을 때 잠시 뒤 다시 해 볼 만한지. 조회 한도가 있는 온라인 소스만 그렇다.
+    var retriesAfterFailure: Bool {
+        switch self {
+        case .mapFile: return false
+        case .openMeteo: return true
+        }
+    }
+
+    /// 고도를 읽을 수 있는 지도 파일들. 메뉴에서 온라인 소스보다 앞에 둔다.
+    @MainActor static var mapFiles: [ElevationSource] {
+        MapFileStore.shared.elevationFiles.map(ElevationSource.mapFile)
+    }
+}
 
 /// 고도가 없는 트랙포인트에 수치표고모델(DEM) 고도를 채운다.
 ///
@@ -34,10 +70,51 @@ actor ElevationService {
     /// 각 구간에서 `ele`가 nil인 점만 채운다. 이미 있는 고도는 건드리지 않는다.
     /// 조회에 실패한 구간은 nil을 돌려준다. 한도에 걸려도 앞 구간부터 채워지도록 순서대로 조회한다.
     func fillMissingElevations(_ segments: [[TrackPointCodable]]) async -> [[TrackPointCodable]?] {
+        await resolve(segments, overwrite: false)
+    }
+
+    /// 각 구간의 고도를 `source`에서 다시 받아 모두 덮어쓴다. 조회에 실패한 구간은 nil을 돌려준다.
+    func refreshElevations(
+        _ segments: [[TrackPointCodable]],
+        from source: ElevationSource
+    ) async -> [[TrackPointCodable]?] {
+        switch source {
+        case .mapFile(let file): return await readElevations(segments, from: file)
+        case .openMeteo: return await resolve(segments, overwrite: true)
+        }
+    }
+
+    /// 지도 파일의 DEM에서 모든 점의 고도를 읽는다. 파일 안에서 읽으므로 표본을 고르지 않는다.
+    /// DEM이 덮지 않는 점이 하나라도 있는 구간은 nil을 돌려준다.
+    private func readElevations(
+        _ segments: [[TrackPointCodable]],
+        from file: MapFile
+    ) async -> [[TrackPointCodable]?] {
+        let points = segments.flatMap { $0.map { GeoPoint(lat: $0.lat, lon: $0.lon) } }
+        guard let elevations = await MapFileStore.shared.elevations(for: points, from: file) else {
+            return segments.map { _ in nil }
+        }
+        var offset = 0
+        return segments.map { segment in
+            defer { offset += segment.count }
+            var result = segment
+            for index in result.indices {
+                // 다른 소스의 값과 자릿수를 맞춰 0.1m까지만 둔다.
+                guard let elevation = elevations[offset + index] else { return nil }
+                result[index].ele = (elevation * 10).rounded() / 10
+            }
+            return result
+        }
+    }
+
+    // MARK: - Private
+
+    /// - Parameter overwrite: false면 `ele`가 nil인 점만 채우고, true면 모든 점의 고도를 바꾼다.
+    private func resolve(_ segments: [[TrackPointCodable]], overwrite: Bool) async -> [[TrackPointCodable]?] {
         var results: [[TrackPointCodable]?] = []
         var failed = false
         for points in segments {
-            let plan = samplePlan(for: points)
+            let plan = samplePlan(for: points, overwrite: overwrite)
             if plan.isEmpty {
                 results.append(points)
                 continue
@@ -56,12 +133,10 @@ actor ElevationService {
                 guard let ele = cache[sample.key] else { break }
                 samples.append((sample.km, ele))
             }
-            results.append(samples.count == plan.count ? Self.interpolate(points, samples: samples) : nil)
+            results.append(samples.count == plan.count ? Self.interpolate(points, samples: samples, overwrite: overwrite) : nil)
         }
         return results
     }
-
-    // MARK: - Private
 
     private struct Sample {
         let km: Double
@@ -69,8 +144,8 @@ actor ElevationService {
     }
 
     /// 고도를 채울 점이 있으면 처음·끝과 `sampleSpacingKm` 간격 표본을 고른다.
-    private func samplePlan(for points: [TrackPointCodable]) -> [Sample] {
-        guard points.contains(where: { $0.ele == nil }) else { return [] }
+    private func samplePlan(for points: [TrackPointCodable], overwrite: Bool) -> [Sample] {
+        guard overwrite || points.contains(where: { $0.ele == nil }) else { return [] }
         var result: [Sample] = []
         var km = 0.0
         var lastSampleKm = -Double.infinity
@@ -88,10 +163,11 @@ actor ElevationService {
         return result
     }
 
-    /// 표본 고도를 거리 비례로 보간해 nil인 점만 채운다.
+    /// 표본 고도를 거리 비례로 보간해 nil인 점만(`overwrite`면 모든 점을) 채운다.
     private static func interpolate(
         _ points: [TrackPointCodable],
-        samples: [(km: Double, ele: Double)]
+        samples: [(km: Double, ele: Double)],
+        overwrite: Bool
     ) -> [TrackPointCodable] {
         guard !samples.isEmpty else { return points }
         var result = points
@@ -102,7 +178,7 @@ actor ElevationService {
                 let prev = points[index - 1]
                 km += Geo.haversineKm(prev.lat, prev.lon, points[index].lat, points[index].lon)
             }
-            guard result[index].ele == nil else { continue }
+            guard overwrite || result[index].ele == nil else { continue }
             while cursor + 1 < samples.count && samples[cursor + 1].km < km {
                 cursor += 1
             }

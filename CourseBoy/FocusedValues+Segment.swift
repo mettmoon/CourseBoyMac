@@ -5,6 +5,7 @@ extension FocusedValues {
     @Entry var routeCommandHandler: RouteCommandHandler? = nil
     @Entry var courseCommandHandler: CourseCommandHandler? = nil
     @Entry var courseFileCommandHandler: CourseFileCommandHandler? = nil
+    @Entry var courseElevationCommandHandler: CourseElevationCommandHandler? = nil
     @Entry var createCourseAction: (() -> Void)? = nil
     @Entry var addRouteAction: (() -> Void)? = nil
 }
@@ -32,4 +33,11 @@ struct CourseFileCommandHandler {
     var exportGPX: () -> Void
     /// TCX·GPX 공통. 내보낼 경로가 있을 때만 켠다.
     var canExport: Bool
+}
+
+/// 편집기가 넣는 '고도 새로고침' 동작. 편집 중이 아니면 nil이라 메뉴가 꺼진다.
+struct CourseElevationCommandHandler {
+    var refresh: (ElevationSource) -> Void
+    /// 경로가 있고 새로고침 중이 아닐 때만 켠다.
+    var canRefresh: Bool
 }

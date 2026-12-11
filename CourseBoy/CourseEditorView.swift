@@ -102,6 +102,9 @@ struct CourseEditorView: View {
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
+    /// 메뉴에서 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
+    @State private var elevationRefreshStatus: ElevationFillStatus?
+    @State private var elevationRefreshTask: Task<Void, Never>?
 
     private var routeColor: Binding<RouteColorMode> {
         Binding(
@@ -192,7 +195,10 @@ struct CourseEditorView: View {
         .onChange(of: mapViewRef) {
             keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
         }
-        .onDisappear { keyMonitor.stop() }
+        .onDisappear {
+            keyMonitor.stop()
+            elevationRefreshTask?.cancel()
+        }
         .task(id: CourseSurfaceTaskKey(trackPoints: draft.allCourseTrackPoints)) {
             await loadSurface()
         }
@@ -203,6 +209,11 @@ struct CourseEditorView: View {
             exportTCX: { saveDraftTCX() },
             exportGPX: { saveDraftGPX() },
             canExport: !draft.allCourseTrackPoints.isEmpty && draft.hasValidTitle
+        ))
+        .focusedSceneValue(\.courseElevationCommandHandler, CourseElevationCommandHandler(
+            refresh: { refreshElevations(from: $0) },
+            canRefresh: elevationRefreshStatus != .loading && elevationRefreshStatus != .failed
+                && draft.sections.contains { $0.legs.contains { !$0.trackPoints.isEmpty } }
         ))
         .confirmationDialog("변경 사항을 버리시겠습니까?", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
             Button("변경 사항 버리기", role: .destructive) { closeConfirmed = true }
@@ -377,8 +388,8 @@ struct CourseEditorView: View {
             elevationPane
                 .frame(minHeight: 120)
                 .overlay(alignment: .top) {
-                    if let elevationFillStatus {
-                        Label(elevationFillStatus.message, systemImage: elevationFillStatus.symbol)
+                    if let status = elevationRefreshStatus ?? elevationFillStatus {
+                        Label(status.message, systemImage: status.symbol)
                             .font(.caption)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -464,6 +475,41 @@ struct CourseEditorView: View {
             draft.applyFilledElevations(filled)
         }
         elevationFillStatus = .gaveUp
+    }
+
+    /// 코스 전체(가린 섹션 포함)의 고도를 `source`에서 다시 받아 덮어쓴다.
+    private func refreshElevations(from source: ElevationSource) {
+        elevationRefreshTask?.cancel()
+        elevationRefreshTask = Task { await runElevationRefresh(from: source) }
+    }
+
+    /// 모든 leg를 다 받았을 때만 한꺼번에 적용해 실행 취소 한 번으로 되돌릴 수 있게 한다.
+    /// 조회 한도에 걸리면 간격을 늘려 가며 다시 시도한다. 그때까지 받은 표본은 캐시에 남아 이어서 받는다.
+    private func runElevationRefresh(from source: ElevationSource) async {
+        let legs = draft.sections.flatMap(\.legs).filter { !$0.trackPoints.isEmpty }
+        guard !legs.isEmpty else { return }
+        var retryDelays: [Duration] = source.retriesAfterFailure
+            ? [.zero, .seconds(15), .seconds(30), .seconds(60)]
+            : [.zero]
+        elevationRefreshStatus = .loading
+        while !retryDelays.isEmpty {
+            try? await Task.sleep(for: retryDelays.removeFirst())
+            guard !Task.isCancelled else { return }
+            let results = await ElevationService.shared.refreshElevations(legs.map(\.trackPoints), from: source)
+            guard !Task.isCancelled else { return }
+            let refreshed = results.compactMap { $0 }
+            if refreshed.count == legs.count {
+                // 그사이 형상을 고친 leg는 건너뛴다.
+                draft.applyRefreshedElevations(Dictionary(uniqueKeysWithValues: zip(legs.map(\.id), refreshed)))
+                elevationRefreshStatus = nil
+                return
+            }
+            if !retryDelays.isEmpty { elevationRefreshStatus = .failed }
+        }
+        elevationRefreshStatus = .gaveUp
+        try? await Task.sleep(for: .seconds(5))
+        guard !Task.isCancelled else { return }
+        elevationRefreshStatus = nil
     }
 
     private func loadSurface() async {

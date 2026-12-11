@@ -119,14 +119,10 @@ struct SurfaceShareBar: View {
 
 // MARK: - 경로 색
 
-/// 지도에서 코스 선을 칠하는 방식. 모바일 앱의 경로 색상(CourseRouteColoring)과 같은 항목이다.
+/// 지도에서 코스 선을 칠하는 방식. 비포장 구간의 점선(노면 표시)은 방식과 따로 켜고 끈다.
 enum RouteColorMode: String, CaseIterable, Identifiable {
     /// 순간 경사도에 따라 칠한다.
     case grade
-    /// 한 가지 색으로 칠하고 비포장 구간에 흰 점선을 긋는다. 노면 정보가 있을 때만 고를 수 있다.
-    case surface
-    /// 한 가지 색으로 칠한다.
-    case solid
     /// 섹션마다 정한 색(기본).
     case section
 
@@ -135,38 +131,33 @@ enum RouteColorMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .grade: return "경사도"
-        case .surface: return "노면"
-        case .solid: return "단색"
         case .section: return "섹션 색"
         }
     }
 
-    /// 메뉴에 내놓을 방식. 노면 정보가 없으면 노면 방식은 뺀다.
-    static func options(hasSurface: Bool) -> [RouteColorMode] {
-        hasSurface ? allCases : allCases.filter { $0 != .surface }
+    static let storageKey = "routeColor.main"
+    /// 비포장 구간에 흰 점선을 그을지 저장하는 키. 노면 정보가 있을 때만 긋는다.
+    static let showsSurfaceStorageKey = "routeColor.showsSurface"
+
+    /// 지금 저장된 방식.
+    static var stored: RouteColorMode {
+        UserDefaults.standard.string(forKey: storageKey).flatMap(RouteColorMode.init(rawValue:)) ?? .section
+    }
+    /// 지금 저장된 노면 표시 여부.
+    static var storedShowsSurface: Bool {
+        UserDefaults.standard.bool(forKey: showsSurfaceStorageKey)
     }
 
-    static let storageKey = "routeColor.main"
-    /// 노면 방식의 코스 선 색("#RRGGBB")을 저장하는 키. 보기 화면의 섹션 목록에서 바꾼다.
-    static let surfaceColorStorageKey = "routeColor.surfaceHex"
-    /// 노면 방식의 기본 색. 비포장 구간의 흰 점선이 잘 보이도록 짙은 색을 쓴다.
-    static let defaultSurfaceColorHex = "#4052D9"
-    /// 지금 저장된 노면 방식의 색.
-    static var surfaceColorHex: String {
-        UserDefaults.standard.string(forKey: surfaceColorStorageKey) ?? defaultSurfaceColorHex
+    /// 예전의 `노면`·`단색` 방식으로 저장된 설정을 옮긴다. 노면은 섹션 색 + 노면 표시로, 단색은 섹션 색으로 바꾼다.
+    static func migrateStoredValue(in defaults: UserDefaults = .standard) {
+        guard let raw = defaults.string(forKey: storageKey), RouteColorMode(rawValue: raw) == nil else { return }
+        if raw == "surface" {
+            defaults.set(true, forKey: showsSurfaceStorageKey)
+        }
+        defaults.set(RouteColorMode.section.rawValue, forKey: storageKey)
+        defaults.removeObject(forKey: "routeColor.surfaceHex")
+        defaults.removeObject(forKey: "routeColor.solidHex")
     }
-    /// 노면 방식의 코스 선 색.
-    static var surfaceColor: NSColor { SectionPalette.nsColor(surfaceColorHex) }
-    /// 단색 방식의 코스 선 색("#RRGGBB")을 저장하는 키. 보기 화면의 섹션 목록에서 바꾼다.
-    static let solidColorStorageKey = "routeColor.solidHex"
-    /// 단색 방식의 기본 색. 모바일 앱의 단색과 같다.
-    static let defaultSolidColorHex = "#E0362B"
-    /// 지금 저장된 단색 방식의 색.
-    static var solidColorHex: String {
-        UserDefaults.standard.string(forKey: solidColorStorageKey) ?? defaultSolidColorHex
-    }
-    /// 단색 방식의 코스 선 색.
-    static var solidColor: NSColor { SectionPalette.nsColor(solidColorHex) }
 
     /// 색을 "#RRGGBB"로 바꾼다.
     static func hex(from color: NSColor) -> String {
@@ -175,12 +166,12 @@ enum RouteColorMode: String, CaseIterable, Identifiable {
         return String(format: "#%02X%02X%02X", part(c.redComponent), part(c.greenComponent), part(c.blueComponent))
     }
 
-    /// 코스 선 두께.
-    var lineWidth: CGFloat {
+    /// 코스 선 두께. 비포장 점선을 그을 때는 점선이 들어가도록 더 굵게 긋는다.
+    func lineWidth(drawsSurface: Bool) -> CGFloat {
+        if drawsSurface { return 5 }
         switch self {
-        case .surface: return 5
         case .grade: return 4
-        case .solid, .section: return 3
+        case .section: return 3
         }
     }
 }

@@ -343,7 +343,7 @@ struct RouteMapView: View {
     var zoomsToRangeSelection: Bool = false
     /// 값이 바뀔 때마다 카메라를 경로 전체 보기로 되돌린다.
     var zoomResetToken: Int = 0
-    /// `trackPoints` 기준의 노면 분석. 있으면 지도 메뉴에서 경로 색을 `노면`으로 고를 수 있다.
+    /// `trackPoints` 기준의 노면 분석. 있으면 노면 표시를 켰을 때 비포장 구간에 점선을 긋는다.
     var surfaceAnalysis: CourseSurfaceAnalysis? = nil
     /// 지도 메뉴에서 경로 색을 고를 수 있게 할지. 코스 화면은 섹션 목록에서 고르므로 끈다.
     var showsRouteColorMenu: Bool = true
@@ -355,9 +355,7 @@ struct RouteMapView: View {
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
 
-    /// 단색·노면 방식의 색. 섹션 목록에서 바꾸면 지도를 다시 칠한다.
-    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+    @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     private var routeColor: Binding<RouteColorMode> {
         Binding(
@@ -366,15 +364,9 @@ struct RouteMapView: View {
         )
     }
 
-    /// 실제로 칠할 방식. 노면을 골랐어도 이 코스에 노면 정보가 없으면 섹션 색으로 칠한다.
-    private var effectiveRouteColor: RouteColorMode {
-        let mode = routeColor.wrappedValue
-        return mode == .surface && surfaceAnalysis == nil ? .section : mode
-    }
-
-    /// 노면 방식으로 그릴 때의 구간. 노면 정보가 없거나 다른 방식이면 nil.
+    /// 비포장 점선을 그을 때의 노면 구간. 노면 정보가 없거나 노면 표시를 껐으면 nil.
     private var surfaceRuns: [CourseSurfaceAnalysis.Run]? {
-        guard let surfaceAnalysis, effectiveRouteColor == .surface else { return nil }
+        guard let surfaceAnalysis, showsSurface else { return nil }
         return surfaceAnalysis.runs
     }
 
@@ -406,15 +398,12 @@ struct RouteMapView: View {
                 sectionOpacities: sectionOpacities,
                 mapStyle: mapStyle.wrappedValue,
                 tileSource: MapFileStore.shared.displayTileSource,
-                routeColorMode: effectiveRouteColor,
-                solidColorHex: solidColorHex,
-                surfaceColorHex: surfaceColorHex,
+                routeColorMode: routeColor.wrappedValue,
                 surfaceRuns: surfaceRuns
             )
             MapStylePicker(
                 selection: mapStyle,
-                routeColor: showsRouteColorMenu ? routeColor : nil,
-                routeColorOptions: RouteColorMode.options(hasSurface: surfaceAnalysis != nil)
+                routeColor: showsRouteColorMenu ? routeColor : nil
             )
                 .padding(8)
         }
@@ -443,11 +432,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
     var routeColorMode: RouteColorMode = .section
-    /// 단색 방식의 색("#RRGGBB").
-    var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    /// 노면 방식의 색("#RRGGBB").
-    var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
-    /// 노면 방식일 때의 노면 구간. 비포장 구간에 점선을 긋는다.
+    /// 노면 표시를 켰을 때의 노면 구간. 비포장 구간에 점선을 긋는다.
     var surfaceRuns: [CourseSurfaceAnalysis.Run]? = nil
 
     private var appliedStyle: AppliedMapStyle {
@@ -555,7 +540,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         }
         map.syncMapFileOverlay(tileSource)
         // 렌더러를 만들기 전에 정해 둔다. 방식이 바뀌면 아래에서 경로를 다시 그린다.
-        coordinator.routeLineWidth = routeColorMode.lineWidth
+        coordinator.routeLineWidth = routeColorMode.lineWidth(drawsSurface: surfaceRuns != nil)
         // count + 총거리 + 첫/끝 좌표만으로 트랙 변경을 감지한다.
         // 이전에는 매번 트랙포인트 수만큼 문자열을 만들어 5k+ 포인트에서 큰
         // 할당 비용이 발생했다.
@@ -564,8 +549,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         let signature = tracks.map(trackSignature(for:)).joined(separator: "#")
             + "@" + colorHexes.map { $0 ?? "" }.joined(separator: ",")
             + "@" + routeColorMode.rawValue
-            + (routeColorMode == .solid ? solidColorHex : "")
-            + (routeColorMode == .surface ? surfaceColorHex : "")
+            // 점선을 그으면 선 두께가 달라지므로 선을 다시 얹는다.
+            + (surfaceRuns != nil ? "+surface" : "")
         coordinator.trackPoints = trackPoints
         var pointOffset = 0
         coordinator.discontinuityAfterIndices = Set(tracks.dropLast().map { points in
@@ -656,15 +641,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 }
                 let polyline = MainRoutePolyline(coordinates: coords, count: coords.count)
                 polyline.sectionIndex = index
-                switch routeColorMode {
-                case .surface:
-                    polyline.color = SectionPalette.nsColor(surfaceColorHex)
-                case .solid:
-                    polyline.color = SectionPalette.nsColor(solidColorHex)
-                case .section, .grade:
-                    if index < drawableColorHexes.count {
-                        polyline.color = SectionPalette.nsColor(drawableColorHexes[index])
-                    }
+                if index < drawableColorHexes.count {
+                    polyline.color = SectionPalette.nsColor(drawableColorHexes[index])
                 }
                 polylines.append(polyline)
                 fitRect = fitRect.union(polyline.boundingMapRect)
@@ -723,7 +701,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
     // MARK: - 비포장 점선
 
-    /// 비포장 구간의 흰 점선을 코스 선 바로 위에 긋는다. 노면 방식이 아니면 걷어 낸다.
+    /// 비포장 구간의 흰 점선을 코스 선 바로 위에 긋는다. 노면 표시를 껐으면 걷어 낸다.
     private func syncUnpaved(map: MKMapView, coordinator: Coordinator) {
         let runs = surfaceRuns?.filter { $0.surface == .unpaved }
         guard runs != coordinator.appliedUnpavedRuns else { return }

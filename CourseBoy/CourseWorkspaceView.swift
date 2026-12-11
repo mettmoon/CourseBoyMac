@@ -73,6 +73,7 @@ struct CourseWorkspaceView: View {
                 await loadSurface(course.allTrackPoints)
             }
             .focusedSceneValue(\.courseCommandHandler, makeHandler())
+            .focusedSceneValue(\.courseSectionCommandHandler, makeSectionHandler())
             .focusedSceneValue(\.courseFileCommandHandler, makeFileHandler())
     }
 
@@ -251,6 +252,22 @@ struct CourseWorkspaceView: View {
             copySegmentInfo: { copySegmentInfoToPasteboard(course) },
             canShare: !course.allTrackPoints.isEmpty,
             canCopySegmentInfo: !course.segmentSnapshots.isEmpty
+        )
+    }
+
+    /// 보기 화면에서는 섹션 목록에서 고른 색처럼 이 창에서만 바꾸고 파일에 저장하지 않는다.
+    private func makeSectionHandler() -> CourseSectionCommandHandler {
+        let fileHexes = course.resolvedSectionColorHexes
+        return CourseSectionCommandHandler(
+            setAllColors: { hex in
+                for (section, fileHex) in zip(course.sections, fileHexes) {
+                    var style = sectionStyles[section.id] ?? CourseSectionLineStyle()
+                    style.colorHex = hex.caseInsensitiveCompare(fileHex) == .orderedSame ? nil : hex
+                    sectionStyles[section.id] = style == CourseSectionLineStyle() ? nil : style
+                }
+            },
+            initialColorHex: course.sections.first.flatMap { sectionStyles[$0.id]?.colorHex } ?? fileHexes.first,
+            canSetColors: !course.sections.isEmpty
         )
     }
 

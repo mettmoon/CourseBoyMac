@@ -27,11 +27,9 @@ final class CourseShareViewModel: ObservableObject {
         if !snapshot.hasElevation {
             options.outputMode = .mapOnly
         }
-        // 보기 화면 지도 메뉴에서 고른 경로 색으로 시작한다. 여기서 바꿔도 보기 화면 설정은 그대로 둔다.
-        if let raw = UserDefaults.standard.string(forKey: RouteColorMode.storageKey),
-           let mode = RouteColorMode(rawValue: raw) {
-            options.routeColorMode = mode
-        }
+        // 보기 화면에서 고른 경로 색과 노면 표시로 시작한다. 여기서 바꿔도 보기 화면 설정은 그대로 둔다.
+        options.routeColorMode = RouteColorMode.stored
+        options.showsMapSurface = RouteColorMode.storedShowsSurface
         self.options = options
         loadSurface(course.allTrackPoints)
     }
@@ -262,10 +260,13 @@ struct CourseShareView: View {
                         .disabled(model.options.usesTransparentBackground)
                     }
 
-                    Picker("경로 색", selection: routeColorSelection) {
-                        ForEach(RouteColorMode.options(hasSurface: model.hasSurface)) { mode in
+                    Picker("경로 색", selection: $model.options.routeColorMode) {
+                        ForEach(RouteColorMode.allCases) { mode in
                             Text(mode.label).tag(mode)
                         }
+                    }
+                    if model.hasSurface {
+                        Toggle("노면 표시 (비포장 점선)", isOn: $model.options.showsMapSurface)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -354,14 +355,6 @@ struct CourseShareView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-    }
-
-    /// 노면을 골랐는데 노면 정보가 아직 없으면(구하는 중) 보기 화면처럼 섹션 색으로 보여 준다.
-    private var routeColorSelection: Binding<RouteColorMode> {
-        Binding(
-            get: { model.snapshot.effectiveRouteColorMode(model.options.routeColorMode) },
-            set: { model.options.routeColorMode = $0 }
-        )
     }
 
     private var actionBar: some View {

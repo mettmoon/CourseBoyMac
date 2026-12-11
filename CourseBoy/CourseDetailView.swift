@@ -14,7 +14,7 @@ struct CourseCuesheetSidebar: View {
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
     /// 지도에 참고로 함께 그리는 다른 코스 파일들.
     @Binding var referenceRoutes: [CourseReferenceRoute]
-    /// 코스에 노면 정보가 있는지. 있어야 경로 색을 `노면`으로 고를 수 있다.
+    /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     /// 보고 있는 코스의 파일.
     var fileURL: URL? = nil
@@ -128,57 +128,39 @@ struct CourseCuesheetSidebar: View {
 
 /// 보기 화면의 섹션(레이어) 목록. 순서·이름은 바꿀 수 없다.
 /// 섹션 행의 경로 색 바를 누르면 경로 색 방식을 고르고, 섹션마다 선 투명도와(경사도 방식이 아닐 때) 색을 정한다.
-/// 눈 버튼·투명도·섹션 색은 이 창에서만 유효하고 파일에 저장하지 않는다. 단색·노면 방식의 색은 앱 설정이다.
+/// 노면 정보가 있으면 같은 곳에서 비포장 구간 점선(노면 표시)을 켜고 끈다.
+/// 눈 버튼·투명도·섹션 색은 이 창에서만 유효하고 파일에 저장하지 않는다. 경로 색 방식과 노면 표시는 앱 설정이다.
 struct CourseSectionListView: View {
     var course: CourseRecord
     /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양).
     @Binding var styles: [UUID: CourseSectionLineStyle]
-    /// 코스에 노면 정보가 있는지. 있어야 경로 색을 `노면`으로 고를 수 있다.
+    /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     var onSelectSectionRange: (ClosedRange<Double>) -> Void
     var onVisibilityChange: () -> Void
 
     /// 편집 화면과 함께 쓰는 경로 색 설정.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
-    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+    @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     private static let rowHeight: CGFloat = 32
 
-    /// 실제로 칠하는 방식. 노면을 골랐어도 노면 정보가 없으면 지도처럼 섹션 색이다.
     private var routeColor: Binding<RouteColorMode> {
         Binding(
-            get: {
-                let mode = RouteColorMode(rawValue: routeColorRaw) ?? .section
-                return mode == .surface && !hasSurface ? .section : mode
-            },
+            get: { RouteColorMode(rawValue: routeColorRaw) ?? .section },
             set: { routeColorRaw = $0.rawValue }
         )
     }
 
-    /// 섹션 행의 색. 섹션 색 방식이면 그 섹션의 색(이 창에서만), 단색·노면 방식이면 모든 섹션이 함께 쓰는 색이다.
+    /// 섹션 행의 색. 이 창에서만 바꾸고 파일에 저장하지 않는다.
     private func colorBinding(sectionID: UUID, fileHex: String) -> Binding<Color> {
         Binding(
-            get: {
-                let hex: String
-                switch routeColor.wrappedValue {
-                case .solid: hex = solidColorHex
-                case .surface: hex = surfaceColorHex
-                case .section, .grade: hex = styles[sectionID]?.colorHex ?? fileHex
-                }
-                return Color(nsColor: SectionPalette.nsColor(hex))
-            },
+            get: { Color(nsColor: SectionPalette.nsColor(styles[sectionID]?.colorHex ?? fileHex)) },
             set: { color in
                 let hex = RouteColorMode.hex(from: NSColor(color))
-                switch routeColor.wrappedValue {
-                case .solid: solidColorHex = hex
-                case .surface: surfaceColorHex = hex
-                case .section:
-                    var style = styles[sectionID] ?? CourseSectionLineStyle()
-                    style.colorHex = hex.caseInsensitiveCompare(fileHex) == .orderedSame ? nil : hex
-                    setStyle(style, for: sectionID)
-                case .grade: break
-                }
+                var style = styles[sectionID] ?? CourseSectionLineStyle()
+                style.colorHex = hex.caseInsensitiveCompare(fileHex) == .orderedSame ? nil : hex
+                setStyle(style, for: sectionID)
             }
         )
     }
@@ -199,23 +181,11 @@ struct CourseSectionListView: View {
         styles[sectionID] = style == CourseSectionLineStyle() ? nil : style
     }
 
-    /// 되돌릴 것이 있는지. 이 창에서 바꾼 섹션 모양이나, 지금 방식의 단색·노면 색을 바꿨으면 참.
-    private var isStyleChanged: Bool {
-        if !styles.isEmpty { return true }
-        switch routeColor.wrappedValue {
-        case .solid: return solidColorHex != RouteColorMode.defaultSolidColorHex
-        case .surface: return surfaceColorHex != RouteColorMode.defaultSurfaceColorHex
-        case .section, .grade: return false
-        }
-    }
+    /// 되돌릴 것이 있는지. 이 창에서 바꾼 섹션 모양이 있으면 참.
+    private var isStyleChanged: Bool { !styles.isEmpty }
 
     private func resetStyles() {
         styles = [:]
-        switch routeColor.wrappedValue {
-        case .solid: solidColorHex = RouteColorMode.defaultSolidColorHex
-        case .surface: surfaceColorHex = RouteColorMode.defaultSurfaceColorHex
-        case .section, .grade: break
-        }
     }
 
     var body: some View {
@@ -290,10 +260,10 @@ struct CourseSectionListView: View {
             // 경사도 방식은 경사에 따라 칠하므로 색을 고를 수 없고 투명도만 바꾼다.
             RouteLineStyleButton(
                 mode: routeColor,
-                modeOptions: RouteColorMode.options(hasSurface: hasSurface),
+                showsSurface: hasSurface ? $showsSurface : nil,
                 color: mode == .grade ? nil : colorBinding(sectionID: section.id, fileHex: colorHex),
                 opacity: opacityBinding(sectionID: section.id),
-                colorCaption: mode == .section ? "섹션 선 색 (저장되지 않음)" : "\(mode.label) 방식의 선 색 (모든 섹션 공통)",
+                colorCaption: "섹션 선 색 (저장되지 않음)",
                 lockedCaption: "경사도 방식에서는 색을 바꿀 수 없습니다"
             )
             .disabled(isHidden)

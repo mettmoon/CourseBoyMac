@@ -57,10 +57,8 @@ struct AppliedMapStyle: Equatable {
 /// 지도 우상단에 띄우는 스타일 전환 메뉴. 부모 ZStack 위에 overlay로 사용한다.
 struct MapStylePicker: View {
     @Binding var selection: MapStyleOption
-    /// 있으면 '경로 색' 섹션을 보여준다.
+    /// 있으면 '경로 색' 섹션을 보여준다. 섹션 목록이 없는 경로·세그먼트 화면에서 쓴다.
     var routeColor: Binding<RouteColorMode>? = nil
-    /// '경로 색' 섹션에 내놓을 방식.
-    var routeColorOptions: [RouteColorMode] = RouteColorMode.allCases
 
     var body: some View {
         Menu {
@@ -78,8 +76,9 @@ struct MapStylePicker: View {
             MapOverlayMenuSection()
             if let routeColor {
                 Section("경로 색") {
-                    ForEach(routeColorOptions) { mode in
-                        Toggle(mode.label, isOn: Binding(
+                    ForEach(RouteColorMode.allCases) { mode in
+                        // 섹션이 없는 경로에서는 섹션 색이 곧 기본색이다.
+                        Toggle(mode == .section ? "기본" : mode.label, isOn: Binding(
                             get: { routeColor.wrappedValue == mode },
                             set: { if $0 { routeColor.wrappedValue = mode } }
                         ))

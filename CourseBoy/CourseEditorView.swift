@@ -99,8 +99,7 @@ struct CourseEditorView: View {
     @AppStorage(RouteProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
     /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
-    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+    @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
@@ -108,10 +107,8 @@ struct CourseEditorView: View {
     @State private var elevationRefreshStatus: ElevationFillStatus?
     @State private var elevationRefreshTask: Task<Void, Never>?
 
-    /// 실제로 칠할 방식. 노면을 골랐어도 노면 정보가 없으면 섹션 색으로 칠한다.
-    private var effectiveRouteColor: RouteColorMode {
-        let mode = RouteColorMode(rawValue: routeColorRaw) ?? .section
-        return mode == .surface && surfaceStatus?.analysis == nil ? .section : mode
+    private var routeColorMode: RouteColorMode {
+        RouteColorMode(rawValue: routeColorRaw) ?? .section
     }
 
     private var mapStyle: Binding<MapStyleOption> {
@@ -212,6 +209,19 @@ struct CourseEditorView: View {
             exportTCX: { saveDraftTCX() },
             exportGPX: { saveDraftGPX() },
             canExport: !draft.allCourseTrackPoints.isEmpty && draft.hasValidTitle
+        ))
+        .focusedSceneValue(\.courseSectionCommandHandler, CourseSectionCommandHandler(
+            setAllColors: { hex in
+                draft.setAllSectionColors(hex: hex)
+                // 보기 화면에서 잠깐 입힌 색이 새 색을 가리지 않도록 지운다.
+                for (id, style) in sectionStyles where style.colorHex != nil {
+                    var cleared = style
+                    cleared.colorHex = nil
+                    sectionStyles[id] = cleared == CourseSectionLineStyle() ? nil : cleared
+                }
+            },
+            initialColorHex: draft.sections.first?.colorHex,
+            canSetColors: !draft.sections.isEmpty
         ))
         .focusedSceneValue(\.courseElevationCommandHandler, CourseElevationCommandHandler(
             refresh: { refreshElevations(from: $0) },
@@ -341,11 +351,9 @@ struct CourseEditorView: View {
                         hoverInfo: $hoverInfo,
                         mapStyle: mapStyle.wrappedValue,
                         tileSource: MapFileStore.shared.displayTileSource,
-                        routeColorMode: effectiveRouteColor,
-                        solidColorHex: solidColorHex,
-                        surfaceColorHex: surfaceColorHex,
+                        routeColorMode: routeColorMode,
                         sectionOpacities: sectionStyles.compactMapValues { $0.opacity == 1 ? nil : $0.opacity },
-                        unpavedRuns: effectiveRouteColor == .surface ? surfaceStatus?.analysis?.unpavedRuns : nil,
+                        unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         routingProfile: routeProfile.wrappedValue,
                         toolState: toolState,
                         editTool: toolState.tool,
@@ -900,15 +908,14 @@ private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
     /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양). 편집 화면은 투명도만 쓴다.
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
-    /// 코스에 노면 정보가 있는지. 있어야 경로 색을 `노면`으로 고를 수 있다.
+    /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     @Binding var selectedCueID: UUID?
     var onEditCue: (UUID) -> Void
 
     /// 보기 화면과 함께 쓰는 경로 색 설정.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
-    @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+    @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     @State private var showAddSheet = false
     @State private var newName = ""
@@ -1183,12 +1190,10 @@ private struct CourseEditorCuesheetSidebar: View {
             // 보기 화면과 같은 경로 색 바. 경사도 방식은 색을 고를 수 없고 투명도만 바꾼다.
             RouteLineStyleButton(
                 mode: routeColor,
-                modeOptions: RouteColorMode.options(hasSurface: hasSurface),
+                showsSurface: hasSurface ? $showsSurface : nil,
                 color: routeColor.wrappedValue == .grade ? nil : sectionColorBinding(for: section),
                 opacity: sectionOpacityBinding(for: section.id),
-                colorCaption: routeColor.wrappedValue == .section
-                    ? "섹션 선 색"
-                    : "\(routeColor.wrappedValue.label) 방식의 선 색 (모든 섹션 공통)",
+                colorCaption: "섹션 선 색",
                 lockedCaption: "경사도 방식에서는 색을 바꿀 수 없습니다"
             )
 
@@ -1221,38 +1226,18 @@ private struct CourseEditorCuesheetSidebar: View {
         .frame(height: Self.sectionRowHeight)
     }
 
-    /// 실제로 칠하는 방식. 노면을 골랐어도 노면 정보가 없으면 지도처럼 섹션 색이다.
     private var routeColor: Binding<RouteColorMode> {
         Binding(
-            get: {
-                let mode = RouteColorMode(rawValue: routeColorRaw) ?? .section
-                return mode == .surface && !hasSurface ? .section : mode
-            },
+            get: { RouteColorMode(rawValue: routeColorRaw) ?? .section },
             set: { routeColorRaw = $0.rawValue }
         )
     }
 
-    /// 섹션 행의 색. 섹션 색 방식이면 그 섹션의 색(코스에 저장), 단색·노면 방식이면 모든 섹션이 함께 쓰는 색이다.
+    /// 섹션 행의 색. 고르면 코스에 저장된다.
     private func sectionColorBinding(for section: CourseSection) -> Binding<Color> {
         Binding(
-            get: {
-                let hex: String?
-                switch routeColor.wrappedValue {
-                case .solid: hex = solidColorHex
-                case .surface: hex = surfaceColorHex
-                case .section, .grade: hex = section.colorHex
-                }
-                return Color(nsColor: SectionPalette.nsColor(hex))
-            },
-            set: { color in
-                let hex = RouteColorMode.hex(from: NSColor(color))
-                switch routeColor.wrappedValue {
-                case .solid: solidColorHex = hex
-                case .surface: surfaceColorHex = hex
-                case .section: setSectionColor(section.id, hex: hex)
-                case .grade: break
-                }
-            }
+            get: { Color(nsColor: SectionPalette.nsColor(section.colorHex)) },
+            set: { setSectionColor(section.id, hex: RouteColorMode.hex(from: NSColor($0))) }
         )
     }
 
@@ -2027,13 +2012,9 @@ struct CourseEditMapView: NSViewRepresentable {
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
     var routeColorMode: RouteColorMode = .section
-    /// 단색 방식의 색("#RRGGBB").
-    var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-    /// 노면 방식의 색("#RRGGBB").
-    var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
     /// 선을 흐리게 한 섹션의 불투명도(섹션 ID → 0.1...1). 없는 섹션은 불투명하다.
     var sectionOpacities: [UUID: Double] = [:]
-    /// 노면 방식일 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
+    /// 노면 표시를 켰을 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
     var routingProfile: OSRMRouteProfile = .defaultProfile
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
@@ -2127,8 +2108,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onSearchInVisibleRect = onSearchInVisibleRect
         context.coordinator.routingProfile = routingProfile
         context.coordinator.routeColorMode = routeColorMode
-        context.coordinator.solidColorHex = solidColorHex
-        context.coordinator.surfaceColorHex = surfaceColorHex
+        context.coordinator.drawsSurface = unpavedRuns != nil
         context.coordinator.sectionOpacities = sectionOpacities
         context.coordinator.toolState = toolState
         context.coordinator.onBladeSplit = onBladeSplit
@@ -2161,8 +2141,8 @@ struct CourseEditMapView: NSViewRepresentable {
         private var appliedTool: CourseEditTool = .selection
         var appliedMapStyle: AppliedMapStyle?
         var routeColorMode: RouteColorMode = .section
-        var solidColorHex: String = RouteColorMode.defaultSolidColorHex
-        var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
+        /// 비포장 점선을 긋는지. 그으면 코스 선을 더 굵게 긋는다.
+        var drawsSurface = false
         var sectionOpacities: [UUID: Double] = [:]
         /// 지도의 선에 마지막으로 입힌 불투명도.
         private var appliedSectionOpacities: [UUID: Double] = [:]
@@ -2174,8 +2154,8 @@ struct CourseEditMapView: NSViewRepresentable {
         private var directionPolylines: [RouteDirectionPolyline] = []
         private var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
 
-        /// 코스 선 두께. 노면 방식은 흰 점선이 들어가도록 더 굵게 긋는다.
-        private var routeLineWidth: CGFloat { max(4, routeColorMode.lineWidth) }
+        /// 코스 선 두께. 비포장 점선을 그을 때는 점선이 들어가도록 더 굵게 긋는다.
+        private var routeLineWidth: CGFloat { max(4, routeColorMode.lineWidth(drawsSurface: drawsSurface)) }
 
         private var draggingIndex: Int?
         private var needsFitOnFirstLoad = true
@@ -2230,7 +2210,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(legs)"
-            }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(routeColorMode == .solid ? solidColorHex : "")\(routeColorMode == .surface ? surfaceColorHex : "")"
+            }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
             let cueSig = draft.cuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else { return }
@@ -2257,12 +2237,7 @@ struct CourseEditMapView: NSViewRepresentable {
             // z-index는 레이어 순서의 오름차순이다. 나중에 추가한 오버레이가 위에 그려지므로
             // 리스트 순서대로 추가하면 아래쪽(뒤) 섹션이 맵에서 위에 온다.
             for section in draft.sections where !section.isHidden {
-                let color: NSColor
-                switch routeColorMode {
-                case .surface: color = SectionPalette.nsColor(surfaceColorHex)
-                case .solid: color = SectionPalette.nsColor(solidColorHex)
-                case .section, .grade: color = SectionPalette.nsColor(section.colorHex)
-                }
+                let color = SectionPalette.nsColor(section.colorHex)
                 for leg in section.legs {
                     guard leg.trackPoints.count >= 2 else { continue }
                     let coords = leg.trackPoints.map {
@@ -2326,7 +2301,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         // MARK: 검색 결과 어노테이션
 
-        /// 비포장 구간의 흰 점선을 코스 선 위에 긋는다. 노면 방식이 아니면(runs가 nil) 걷어 낸다.
+        /// 비포장 구간의 흰 점선을 코스 선 위에 긋는다. 노면 표시를 껐으면(runs가 nil) 걷어 낸다.
         /// 섹션이 바뀌는 곳에서는 점선을 끊는다.
         func syncUnpaved(in map: MKMapView, runs: [CourseSurfaceAnalysis.Run]?) {
             guard runs != appliedUnpavedRuns else { return }

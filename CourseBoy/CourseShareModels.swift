@@ -144,8 +144,10 @@ struct CourseShareOptions: Codable, Equatable, Sendable {
     var mapBackground: CourseShareMapBackground = .appleLight
     var solidBackgroundColor: CourseShareColor = .warmGray
     var routeLineWidth: Double = 6
-    /// 지도 코스 선을 칠하는 방식. 보기 화면 지도 메뉴의 경로 색과 같은 항목이다.
+    /// 지도 코스 선을 칠하는 방식. 보기 화면 섹션 목록의 경로 색과 같은 항목이다.
     var routeColorMode: RouteColorMode = .section
+    /// 지도 코스 선의 비포장 구간에 흰 점선을 긋는다. 노면 정보가 있을 때만 쓴다.
+    var showsMapSurface: Bool = false
     var showsMapEndpoints: Bool = true
     var showsMapWaypoints: Bool = true
     var usesDarkElevationStyle: Bool = false
@@ -224,11 +226,6 @@ struct CourseShareSnapshot: Sendable {
             )
         }
         cuePoints = course.cuePoints
-    }
-
-    /// 실제로 칠할 경로 색. 노면을 골랐어도 노면 정보가 없으면 보기 화면처럼 섹션 색으로 칠한다.
-    func effectiveRouteColorMode(_ mode: RouteColorMode) -> RouteColorMode {
-        mode == .surface && surfaceAnalysis == nil ? .section : mode
     }
 
     /// 비포장 구간(km). 노면 정보가 없으면 비어 있다.

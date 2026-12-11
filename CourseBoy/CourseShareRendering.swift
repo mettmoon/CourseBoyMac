@@ -350,7 +350,8 @@ private enum CourseShareMapRenderer {
             baseImage.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
             drawRoute(
                 snapshot: snapshot,
-                colorMode: snapshot.effectiveRouteColorMode(options.routeColorMode),
+                colorMode: options.routeColorMode,
+                showsSurface: options.showsMapSurface,
                 viewport: viewport,
                 size: options.mapSize,
                 lineWidth: CGFloat(options.routeLineWidth)
@@ -393,6 +394,7 @@ private enum CourseShareMapRenderer {
     private static func drawRoute(
         snapshot: CourseShareSnapshot,
         colorMode: RouteColorMode,
+        showsSurface: Bool,
         viewport: CourseShareMapViewport,
         size: CourseSharePixelSize,
         lineWidth: CGFloat
@@ -432,14 +434,6 @@ private enum CourseShareMapRenderer {
                         colored.append((runPath, run.band.color))
                     }
                 }
-            case .surface:
-                if let sectionPath = path(points[...]) {
-                    colored.append((sectionPath, RouteColorMode.surfaceColor))
-                }
-            case .solid:
-                if let sectionPath = path(points[...]) {
-                    colored.append((sectionPath, RouteColorMode.solidColor))
-                }
             case .section:
                 if let sectionPath = path(points[...]) {
                     let color = index < snapshot.sectionColors.count
@@ -455,8 +449,8 @@ private enum CourseShareMapRenderer {
             path.stroke()
         }
 
-        // 노면 방식이면 비포장 구간 한가운데에 흰 점선을 긋는다(보기 화면 지도와 같다).
-        guard colorMode == .surface else { return }
+        // 노면 표시를 켰으면 비포장 구간 한가운데에 흰 점선을 긋는다(보기 화면 지도와 같다).
+        guard showsSurface else { return }
         let unpavedRanges = snapshot.unpavedRangesKm
         guard !unpavedRanges.isEmpty else { return }
         NSColor.white.setStroke()

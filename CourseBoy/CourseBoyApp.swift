@@ -12,6 +12,8 @@ struct CourseBoyApp: App {
         // 사용자가 시스템 설정에서 "응용 프로그램을 종료할 때 윈도우 닫기"를 직접 정했다면 그 값을 따른다.
         UserDefaults.standard.register(defaults: [QuitRestoration.keepsWindowsDefaultsKey: true])
 
+        RouteColorMode.migrateStoredValue()
+
         let c = try! AppContainer()
         _container = State(initialValue: c)
         _routeListVM = State(initialValue: c.makeRouteListViewModel())

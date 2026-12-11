@@ -302,6 +302,14 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 색 변경")
     }
 
+    /// 모든 섹션의 색을 한 가지로 맞춘다.
+    func setAllSectionColors(hex: String) {
+        guard sections.contains(where: { $0.colorHex != hex }) else { return }
+        let old = takeSnapshot()
+        for index in sections.indices { sections[index].colorHex = hex }
+        registerUndo(before: old, actionName: "모든 섹션 색 변경")
+    }
+
     /// `List.onMove`와 같은 규약(이동할 오프셋들, 원래 배열 기준 목적지)으로 순서를 바꾼다.
     /// 순서는 주행 순서이자 레이어 순서다.
     func moveSections(fromOffsets source: IndexSet, toOffset destination: Int) {

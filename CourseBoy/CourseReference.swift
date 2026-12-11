@@ -101,7 +101,12 @@ struct RouteLineSwatch: View {
 }
 
 /// 선 모양 견본 버튼. 누르면 선 색과 투명도를 한곳에서 고르는 팝오버가 뜬다.
+/// `mode`를 주면 팝오버 맨 위에서 경로 색 방식(경사도·노면·단색·섹션 색)도 고른다.
 struct RouteLineStyleButton: View {
+    /// 코스 선을 칠하는 방식. 모든 섹션이 함께 쓰는 설정이다. nil이면 방식을 고르지 않는다.
+    var mode: Binding<RouteColorMode>? = nil
+    /// 고를 수 있는 방식. 노면 정보가 없으면 노면 방식은 빠진다.
+    var modeOptions: [RouteColorMode] = RouteColorMode.allCases
     /// nil이면 색을 고를 수 없고(경사도 방식) 투명도만 바꾼다.
     var color: Binding<Color>?
     @Binding var opacity: Double
@@ -114,6 +119,11 @@ struct RouteLineStyleButton: View {
 
     private var percentText: String { "\(Int((opacity * 100).rounded()))%" }
 
+    private var helpText: String {
+        if let mode { return "경로 색(\(mode.wrappedValue.label))·투명도 \(percentText)" }
+        return color == nil ? "선 투명도 \(percentText)" : "선 색·투명도 \(percentText)"
+    }
+
     var body: some View {
         Button {
             isPresented = true
@@ -123,10 +133,25 @@ struct RouteLineStyleButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(color == nil ? "선 투명도 \(percentText)" : "선 색·투명도 \(percentText)")
-        .accessibilityLabel(color == nil ? "선 투명도" : "선 색과 투명도")
+        .help(helpText)
+        .accessibilityLabel(mode != nil ? "경로 색과 투명도" : color == nil ? "선 투명도" : "선 색과 투명도")
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
             VStack(alignment: .leading, spacing: 14) {
+                if let mode {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("경로 색 (모든 섹션 공통)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker("경로 색", selection: mode) {
+                            ForEach(modeOptions) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+                }
+
                 if let color {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(colorCaption)

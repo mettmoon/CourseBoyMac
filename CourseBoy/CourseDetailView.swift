@@ -127,7 +127,7 @@ struct CourseCuesheetSidebar: View {
 // MARK: - CourseSectionListView
 
 /// 보기 화면의 섹션(레이어) 목록. 순서·이름은 바꿀 수 없다.
-/// 머리줄에서 지도 메뉴와 같은 경로 색 방식을 고르고, 섹션마다 선 투명도와(경사도 방식이 아닐 때) 색을 정한다.
+/// 섹션 행의 경로 색 바를 누르면 경로 색 방식을 고르고, 섹션마다 선 투명도와(경사도 방식이 아닐 때) 색을 정한다.
 /// 눈 버튼·투명도·섹션 색은 이 창에서만 유효하고 파일에 저장하지 않는다. 단색·노면 방식의 색은 앱 설정이다.
 struct CourseSectionListView: View {
     var course: CourseRecord
@@ -138,7 +138,7 @@ struct CourseSectionListView: View {
     var onSelectSectionRange: (ClosedRange<Double>) -> Void
     var onVisibilityChange: () -> Void
 
-    /// 지도 메뉴의 '경로 색'과 같은 설정. 어느 쪽에서 바꿔도 함께 바뀐다.
+    /// 편집 화면과 함께 쓰는 경로 색 설정.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.solidColorStorageKey) private var solidColorHex: String = RouteColorMode.defaultSolidColorHex
     @AppStorage(RouteColorMode.surfaceColorStorageKey) private var surfaceColorHex: String = RouteColorMode.defaultSurfaceColorHex
@@ -244,16 +244,6 @@ struct CourseSectionListView: View {
                     .buttonStyle(.borderless)
                     .help("섹션 색과 투명도를 기본값으로 되돌리기")
                 }
-                Picker("경로 색", selection: routeColor) {
-                    ForEach(RouteColorMode.options(hasSurface: hasSurface)) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .fixedSize()
-                .help("경로 색 (지도 메뉴의 경로 색과 같은 설정)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -299,6 +289,8 @@ struct CourseSectionListView: View {
 
             // 경사도 방식은 경사에 따라 칠하므로 색을 고를 수 없고 투명도만 바꾼다.
             RouteLineStyleButton(
+                mode: routeColor,
+                modeOptions: RouteColorMode.options(hasSurface: hasSurface),
                 color: mode == .grade ? nil : colorBinding(sectionID: section.id, fileHex: colorHex),
                 opacity: opacityBinding(sectionID: section.id),
                 colorCaption: mode == .section ? "섹션 선 색 (저장되지 않음)" : "\(mode.label) 방식의 선 색 (모든 섹션 공통)",

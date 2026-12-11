@@ -345,7 +345,7 @@ struct RouteMapView: View {
     var zoomResetToken: Int = 0
     /// `trackPoints` 기준의 노면 분석. 있으면 지도 메뉴에서 경로 색을 `노면`으로 고를 수 있다.
     var surfaceAnalysis: CourseSurfaceAnalysis? = nil
-    /// 지도 메뉴에서 경로 색을 고를 수 있게 할지.
+    /// 지도 메뉴에서 경로 색을 고를 수 있게 할지. 코스 화면은 섹션 목록에서 고르므로 끈다.
     var showsRouteColorMenu: Bool = true
     /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
     var referenceRoutes: [CourseReferenceRoute] = []

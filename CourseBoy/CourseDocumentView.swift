@@ -20,6 +20,7 @@ struct CourseDocumentView: View {
             if isEditing {
                 CourseEditorView(
                     course: document.course,
+                    sectionStyles: $sectionStyles,
                     onSave: { isEditing = false },
                     onCancel: { isEditing = false }
                 )

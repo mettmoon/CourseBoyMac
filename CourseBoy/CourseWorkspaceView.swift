@@ -172,6 +172,7 @@ struct CourseWorkspaceView: View {
                     zoomsToRangeSelection: true,
                     zoomResetToken: zoomResetToken,
                     surfaceAnalysis: surfaceStatus?.analysis,
+                    showsRouteColorMenu: false,
                     referenceRoutes: referenceRoutes,
                     sectionOpacities: course.visibleSections.map { sectionStyles[$0.id]?.opacity ?? 1 }
                 )

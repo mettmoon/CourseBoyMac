@@ -43,7 +43,6 @@ struct ElevationChartView: View {
     var toolState: CourseEditToolState? = nil
 
     @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
     @State private var actualRowCount: Int = 0
     @State private var viewWidth: CGFloat = 0
     @State private var chartBodyHeight: CGFloat = 120
@@ -54,18 +53,22 @@ struct ElevationChartView: View {
     @State private var pendingRangeScroll: ChartRangeSelection?
     /// 실제로 레이아웃된 차트 콘텐츠 폭.
     @State private var laidOutContentWidth: CGFloat = 0
-    /// 현재 가로 스크롤 위치(x 오프셋).
+    /// 현재 가로 스크롤 위치. 콘텐츠 맨 왼쪽이 보이는 영역 왼쪽 끝에 닿았을 때가 0이다.
     @State private var scrollOffsetX: CGFloat = 0
     /// 새 배율로 레이아웃이 끝난 뒤 옮길 가로 스크롤 위치(줌 도구 클릭).
     @State private var pendingScrollX: CGFloat?
     /// 스페이스+드래그를 시작할 때의 스크롤 위치.
     @State private var panStartOffsetX: CGFloat?
     /// 줌 도구로 드래그를 시작할 때의 배율과 기준 지점.
-    @State private var zoomScrubStart: ZoomScrubStart?
-    /// 스크롤 뷰의 전역 x 좌표. 전역 좌표 드래그 위치를 화면 안 위치로 바꿀 때 쓴다.
-    @State private var scrollViewGlobalMinX: CGFloat = 0
+    @State private var zoomScrubStart: ZoomGestureStart?
+    /// 핀치를 시작할 때의 배율과 기준 지점.
+    @State private var magnifyStart: ZoomGestureStart?
+    /// 가로 스크롤을 맡은 AppKit 스크롤 뷰에 닿는 다리. 확대 기준 지점을 잡을 때 포인터와
+    /// 스크롤 위치를 여기서 직접 읽고, 스크롤 위치도 여기에 직접 쓴다.
+    @State private var scrollBridge = ChartScrollBridge()
 
-    private struct ZoomScrubStart {
+    /// 확대 제스처(줌 도구 드래그, 핀치)를 시작할 때의 배율과 기준 지점.
+    private struct ZoomGestureStart {
         let scale: CGFloat
         /// 기준 지점이 콘텐츠 폭에서 차지하는 비율(0~1).
         let anchorRatio: CGFloat
@@ -259,7 +262,7 @@ struct ElevationChartView: View {
                                 }
                         )
                         .background(
-                            WheelZoomView { delta in applyZoom(delta: delta) }
+                            WheelZoomView(bridge: scrollBridge) { delta in applyZoom(delta: delta) }
                         )
                         .simultaneousGesture(
                             // 스페이스를 누른 채 드래그하면 그래프를 가로로 옮기고, 줌 도구로 드래그하면 확대·축소한다.
@@ -279,10 +282,9 @@ struct ElevationChartView: View {
                     .overlay {
                         if let toolState { EditToolCursorHost(state: toolState) }
                     }
-                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { x in
-                        scrollViewGlobalMinX = x
-                    }
-                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }) { _, x in
+                    // 사이드바 아래로 깔리는 등 스크롤 뷰에 안쪽 여백이 있으면 맨 왼쪽의 contentOffset이
+                    // 0이 아니라 -여백이다. 여백을 더해 맨 왼쪽이 0인 값으로 둔다.
+                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x + $0.contentInsets.leading }) { _, x in
                         scrollOffsetX = x
                     }
                     .onChange(of: focusedDistanceKm) { _, km in
@@ -302,13 +304,12 @@ struct ElevationChartView: View {
                     }
                 }
                 .gesture(
+                    // 핀치를 시작한 지점이 화면에서 제자리에 머물도록 확대·축소한다.
                     MagnifyGesture()
-                        .onChanged { v in
-                            scale = clamped(lastScale * v.magnification)
-                        }
+                        .onChanged { v in handleMagnify(value: v) }
                         .onEnded { v in
-                            scale = clamped(lastScale * v.magnification)
-                            lastScale = scale
+                            handleMagnify(value: v)
+                            magnifyStart = nil
                         }
                 )
 
@@ -320,7 +321,6 @@ struct ElevationChartView: View {
             .onChange(of: geo.size.width) { _, w in
                 viewWidth = w
                 scale = clamped(scale)
-                lastScale = scale
                 recalcRowCount()
             }
         }
@@ -377,7 +377,6 @@ struct ElevationChartView: View {
                         if totalKm > 0, naturalWidth > 0 {
                             let newScale = CGFloat(pxPerKm) * CGFloat(totalKm) / naturalWidth
                             scale = max(minScale, newScale)
-                            lastScale = scale
                         }
                         chartBodyHeight = max(40, CGFloat(pxPerM * eleSpanM))
                         recalcRowCount()
@@ -439,7 +438,6 @@ struct ElevationChartView: View {
         let newContentWidth = max(viewWidth, naturalWidth * newScale)
         pendingRangeScroll = new
         scale = newScale
-        lastScale = newScale
         // 콘텐츠 폭이 그대로면 geometry 변경 콜백이 오지 않으므로 바로 스크롤한다.
         // 폭이 바뀌면 실제 레이아웃이 끝난 뒤(onGeometryChange) 스크롤해야 위치가 맞는다.
         if abs(newContentWidth - laidOutContentWidth) < 0.5 {
@@ -454,7 +452,7 @@ struct ElevationChartView: View {
         let centerX = CGFloat((range.lowerKm + range.upperKm) / 2 / totalKm) * width
         let maxOffset = max(0, width - viewWidth)
         let x = min(max(centerX - viewWidth / 2, 0), maxOffset)
-        scrollPosition.scrollTo(x: x)
+        scrollChart(toX: x)
     }
 
     // MARK: - 레이블 배치 계산
@@ -1140,29 +1138,52 @@ struct ElevationChartView: View {
         }
         guard let start = panStartOffsetX else { return }
         let maxOffset = max(0, laidOutContentWidth - viewWidth)
-        scrollPosition.scrollTo(x: min(max(start - value.translation.width, 0), maxOffset))
+        scrollChart(toX: min(max(start - value.translation.width, 0), maxOffset))
     }
 
     /// 줌 도구 드래그: 시작 지점을 고정한 채 오른쪽으로 끌수록 확대, 왼쪽으로 끌수록 축소한다.
     /// option을 누르고 있으면 방향이 반대다.
     private func handleZoomScrub(value: DragGesture.Value, toolState: CourseEditToolState) {
         if zoomScrubStart == nil {
-            guard laidOutContentWidth > 0, viewWidth > 0 else { return }
-            let screenX = min(max(value.startLocation.x - scrollViewGlobalMinX, 0), viewWidth)
-            zoomScrubStart = ZoomScrubStart(
-                scale: scale,
-                anchorRatio: (scrollOffsetX + screenX) / laidOutContentWidth,
-                screenX: screenX
-            )
+            // 드래그로 인식될 때까지 포인터가 움직인 만큼을 되돌려 누른 지점을 기준으로 삼는다.
+            zoomScrubStart = zoomGestureStart(pointerTravel: value.translation.width)
         }
         guard let start = zoomScrubStart else { return }
         var dx = value.translation.width
         if toolState.isOptionDown { dx = -dx }
-        let newScale = clamped(start.scale * pow(2, dx / zoomScrubPointsPerDoubling))
+        applyZoom(to: start.scale * pow(2, dx / zoomScrubPointsPerDoubling), anchoredAt: start)
+    }
+
+    /// 핀치: 포인터가 있는 지점을 고정한 채 확대·축소한다.
+    private func handleMagnify(value: MagnifyGesture.Value) {
+        if magnifyStart == nil {
+            magnifyStart = zoomGestureStart(pointerTravel: 0)
+        }
+        guard let start = magnifyStart else { return }
+        applyZoom(to: start.scale * value.magnification, anchoredAt: start)
+    }
+
+    /// 제스처를 시작할 때 포인터가 있던 지점을 기준 지점으로 삼는 확대 시작 상태.
+    /// `pointerTravel`은 제스처가 시작된 뒤 포인터가 가로로 움직인 거리다.
+    /// 스크롤 뷰에 아직 닿지 못하면 nil.
+    private func zoomGestureStart(pointerTravel: CGFloat) -> ZoomGestureStart? {
+        guard laidOutContentWidth > 0, viewWidth > 0,
+              let pointerX = scrollBridge.pointerScreenX,
+              let offsetX = scrollBridge.offsetX else { return nil }
+        let screenX = min(max(pointerX - pointerTravel, 0), viewWidth)
+        return ZoomGestureStart(
+            scale: scale,
+            anchorRatio: (offsetX + screenX) / laidOutContentWidth,
+            screenX: screenX
+        )
+    }
+
+    /// 기준 지점이 화면에서 같은 자리에 머물도록 배율을 바꾸고 스크롤 위치를 맞춘다.
+    private func applyZoom(to targetScale: CGFloat, anchoredAt start: ZoomGestureStart) {
+        let newScale = clamped(targetScale)
         let newContentWidth = max(viewWidth, naturalWidth * newScale)
         pendingScrollX = start.anchorRatio * newContentWidth - start.screenX
         scale = newScale
-        lastScale = newScale
         if abs(newContentWidth - laidOutContentWidth) < 0.5 {
             applyPendingScrollX()
         }
@@ -1188,7 +1209,6 @@ struct ElevationChartView: View {
         let newContentWidth = max(viewWidth, naturalWidth * newScale)
         pendingScrollX = ratio * newContentWidth - viewWidth / 2
         scale = newScale
-        lastScale = newScale
         if abs(newContentWidth - laidOutContentWidth) < 0.5 {
             applyPendingScrollX()
         }
@@ -1198,7 +1218,15 @@ struct ElevationChartView: View {
         guard let x = pendingScrollX, laidOutContentWidth > 0 else { return }
         pendingScrollX = nil
         let maxOffset = max(0, laidOutContentWidth - viewWidth)
-        scrollPosition.scrollTo(x: min(max(x, 0), maxOffset))
+        scrollChart(toX: min(max(x, 0), maxOffset))
+    }
+
+    /// 가로 스크롤 위치를 옮긴다. `x`는 콘텐츠 맨 왼쪽이 보이는 영역 왼쪽 끝에 닿았을 때가 0이다.
+    /// `ScrollPosition`은 스크롤 뷰의 안쪽 여백을 어떻게 셈하는지 확실치 않아 스크롤 뷰에 직접 쓴다.
+    private func scrollChart(toX x: CGFloat) {
+        if !scrollBridge.scroll(toX: x) {
+            scrollPosition.scrollTo(x: x)
+        }
     }
 
     private func handleTap(location: CGPoint, contentWidth: CGFloat) {
@@ -1245,17 +1273,14 @@ struct ElevationChartView: View {
 
     private func applyZoom(delta: CGFloat) {
         scale = clamped(scale * (1 + delta * 0.06))
-        lastScale = scale
     }
 
     private func scaleBy(_ factor: CGFloat) {
         scale = clamped(scale * factor)
-        lastScale = scale
     }
 
     private func resetScale() {
         scale = minScale
-        lastScale = minScale
         recalcRowCount()
     }
 
@@ -1368,13 +1393,58 @@ private struct RightClickCatcher: NSViewRepresentable {
     }
 }
 
+// MARK: - AppKit 스크롤 뷰 다리
+
+/// 차트 콘텐츠 안에 놓인 AppKit 뷰(`WheelZoomView`)를 통해 가로 스크롤을 맡은 `NSScrollView`에 닿는다.
+///
+/// 차트가 사이드바 아래까지 깔리면 스크롤 뷰에 사이드바 폭만큼 왼쪽 안쪽 여백이 생긴다.
+/// 이때 클립 뷰는 보이는 영역보다 왼쪽으로 그만큼 넓고 맨 왼쪽 스크롤 위치는 -여백이다.
+/// 여기서는 여백을 빼서, 콘텐츠 맨 왼쪽이 보이는 영역 왼쪽 끝에 닿았을 때를 0으로 맞춘 값만 주고받는다.
+private final class ChartScrollBridge {
+    weak var contentView: NSView?
+
+    private var scrollView: NSScrollView? { contentView?.enclosingScrollView }
+
+    /// 현재 가로 스크롤 위치.
+    var offsetX: CGFloat? {
+        guard let scrollView else { return nil }
+        return scrollView.contentView.bounds.origin.x + scrollView.contentInsets.left
+    }
+
+    /// 포인터의 화면(보이는 영역) 안 x 위치.
+    var pointerScreenX: CGFloat? {
+        guard let scrollView, let window = scrollView.window else { return nil }
+        let clip = scrollView.contentView
+        return clip.convert(window.mouseLocationOutsideOfEventStream, from: nil).x
+            - clip.bounds.origin.x - scrollView.contentInsets.left
+    }
+
+    /// 가로 스크롤 위치를 바로 옮긴다. 스크롤 뷰에 닿지 못하면 false.
+    func scroll(toX x: CGFloat) -> Bool {
+        guard let scrollView else { return false }
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: x - scrollView.contentInsets.left, y: clip.bounds.origin.y))
+        scrollView.reflectScrolledClipView(clip)
+        return true
+    }
+}
+
 // MARK: - 마우스 휠 줌
 
+/// 마우스 클릭 휠을 확대로 바꾸고, 스크롤 뷰 안에 놓인 AppKit 뷰로서 `ChartScrollBridge`의 발판이 된다.
 private struct WheelZoomView: NSViewRepresentable {
+    let bridge: ChartScrollBridge
     var onDelta: (CGFloat) -> Void
 
-    func makeNSView(context: Context) -> _WheelView { _WheelView(onDelta: onDelta) }
-    func updateNSView(_ v: _WheelView, context: Context) { v.onDelta = onDelta }
+    func makeNSView(context: Context) -> _WheelView {
+        let view = _WheelView(onDelta: onDelta)
+        bridge.contentView = view
+        return view
+    }
+    func updateNSView(_ v: _WheelView, context: Context) {
+        v.onDelta = onDelta
+        bridge.contentView = v
+    }
 
     class _WheelView: NSView {
         var onDelta: (CGFloat) -> Void

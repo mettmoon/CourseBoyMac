@@ -394,9 +394,9 @@ struct CourseEditorView: View {
                 Divider()
                 CourseEditToolBar(state: toolState)
             }
-            .frame(minHeight: 200)
+            .frame(maxWidth: .infinity, minHeight: 200)
             elevationPane
-                .frame(minHeight: 120)
+                .frame(maxWidth: .infinity, minHeight: 120)
                 .overlay(alignment: .top) {
                     if let status = elevationRefreshStatus ?? elevationFillStatus {
                         Label(status.message, systemImage: status.symbol)
@@ -421,6 +421,8 @@ struct CourseEditorView: View {
             } description: {
                 Text("경로를 추가하면 고도 그래프가 표시됩니다.")
             }
+            // 안내문은 제 글자 폭만 차지하므로, 넓혀 두지 않으면 위아래 분할 전체가 그 폭으로 줄어든다.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ElevationChartView(
                 trackPoints: pts,
@@ -2301,9 +2303,13 @@ struct CourseEditMapView: NSViewRepresentable {
             if let hoverAnnotation { map.removeAnnotation(hoverAnnotation) }
             hoverAnnotation = nil
 
-            if needsFitOnFirstLoad && draft.sections.contains(where: { !$0.isHidden && !$0.routePoints.isEmpty }) {
+            // 처음 열 때 이미 있는 경로에만 화면을 맞춘다. 빈 코스에서 찍은 첫 지점에 맞추면
+            // 점 하나짜리 영역으로 최대 배율까지 확대되어 다음 지점을 찍을 수 없다.
+            if needsFitOnFirstLoad {
                 needsFitOnFirstLoad = false
-                fitMap(map: map)
+                if draft.sections.contains(where: { !$0.isHidden && !$0.routePoints.isEmpty }) {
+                    fitMap(map: map)
+                }
             }
         }
 
@@ -2562,6 +2568,13 @@ struct CourseEditMapView: NSViewRepresentable {
             for coord in allCoords {
                 let mp = MKMapPoint(coord)
                 rect = rect.union(MKMapRect(x: mp.x, y: mp.y, width: 0, height: 0))
+            }
+            // 점이 하나뿐이면 맞출 범위가 없으므로 배율은 그대로 두고 그 점이 보이게만 옮긴다.
+            guard rect.width > 0 || rect.height > 0 else {
+                if !map.visibleMapRect.contains(rect.origin) {
+                    map.setCenter(rect.origin.coordinate, animated: true)
+                }
+                return
             }
             let padded = rect.insetBy(dx: -rect.width * 0.15, dy: -rect.height * 0.15)
             if map.frame.size == .zero {

@@ -157,6 +157,9 @@ final class HoverMapView: MKMapView {
     private var routeTrackingArea: NSTrackingArea?
     /// 편집 도구가 정한 커서. nil이면 MapKit 기본 커서를 쓴다.
     private var toolCursor: NSCursor?
+    /// 고른 이미지 레이어를 지도에서 끌어 조절하는 조작. 이미지 위에서 누른 드래그는 지도 대신 이쪽이 받는다.
+    var imageManipulator: CourseImageLayerManipulator?
+    private var isManipulatingImage = false
 
     func setToolCursor(_ cursor: NSCursor?) {
         guard cursor !== toolCursor else { return }
@@ -181,17 +184,34 @@ final class HoverMapView: MKMapView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if let imageManipulator,
+           imageManipulator.mouseDown(at: convert(event.locationInWindow, from: nil)) {
+            isManipulatingImage = true
+            return
+        }
         onMouseButtonChanged?(true)
         toolCursor?.set()
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if isManipulatingImage {
+            imageManipulator?.mouseDragged(
+                to: convert(event.locationInWindow, from: nil),
+                snaps: event.modifierFlags.contains(.shift)
+            )
+            return
+        }
         super.mouseDragged(with: event)
         toolCursor?.set()
     }
 
     override func mouseUp(with event: NSEvent) {
+        if isManipulatingImage {
+            isManipulatingImage = false
+            imageManipulator?.mouseUp()
+            return
+        }
         onMouseButtonChanged?(false)
         super.mouseUp(with: event)
     }
@@ -351,6 +371,12 @@ struct RouteMapView: View {
     var referenceRoutes: [CourseReferenceRoute] = []
     /// `sectionTrackPoints`와 같은 순서의 섹션 선 불투명도(0.1...1). 비어 있으면 모두 불투명하다.
     var sectionOpacities: [Double] = []
+    /// 코스 선 밑에 깔아 보는 외부 이미지들.
+    var imageLayers: [CourseImageLayer] = []
+    /// 지도에서 직접 조절하는 이미지 레이어. nil이면 조절하지 않는다.
+    var selectedImageLayerID: Binding<UUID?> = .constant(nil)
+    /// 지도에서 이미지 레이어의 자리·크기·회전을 바꿨을 때 호출한다.
+    var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
 
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
@@ -396,6 +422,9 @@ struct RouteMapView: View {
                 zoomResetToken: zoomResetToken,
                 referenceRoutes: referenceRoutes,
                 sectionOpacities: sectionOpacities,
+                imageLayers: imageLayers,
+                selectedImageLayerID: selectedImageLayerID.wrappedValue,
+                onImageLayerChange: onImageLayerChange,
                 mapStyle: mapStyle.wrappedValue,
                 tileSource: MapFileStore.shared.displayTileSource,
                 routeColorMode: routeColor.wrappedValue,
@@ -407,6 +436,41 @@ struct RouteMapView: View {
             )
                 .padding(8)
         }
+        .overlay(alignment: .top) {
+            if let id = selectedImageLayerID.wrappedValue,
+               let layer = imageLayers.first(where: { $0.id == id }) {
+                imageAdjustBanner(for: layer)
+            }
+        }
+    }
+
+    /// 이미지 레이어를 지도에서 조절하는 동안 띄우는 안내.
+    private func imageAdjustBanner(for layer: CourseImageLayer) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "photo")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("‘\(layer.name)’ 조절 중")
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                Text(layer.isVisible
+                     ? "안쪽을 끌면 이동 · 모서리는 크기 · 위 손잡이는 회전(shift: 15°)"
+                     : "숨긴 이미지입니다. 목록에서 보이게 하면 조절할 수 있습니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Button("완료") {
+                selectedImageLayerID.wrappedValue = nil
+            }
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .padding(.top, 8)
+        .frame(maxWidth: 460)
     }
 }
 
@@ -427,6 +491,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var zoomResetToken: Int = 0
     var referenceRoutes: [CourseReferenceRoute] = []
     var sectionOpacities: [Double] = []
+    var imageLayers: [CourseImageLayer] = []
+    var selectedImageLayerID: UUID? = nil
+    var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
     var mapStyle: MapStyleOption
     /// 기본 지도 위에 덮을 사용자 지도 파일.
     var tileSource: GarminTileSource? = nil
@@ -479,7 +546,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         if let hover = map as? HoverMapView {
             hover.onRouteMouseMoved = nil
             hover.onRouteMouseExited = nil
+            hover.imageManipulator = nil
         }
+        coordinator.imageManipulator.detach()
         coordinator.mainPolylines = []
         coordinator.referencePolylines = []
         coordinator.appliedReferenceIDs = []
@@ -511,6 +580,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         map.onRouteMouseExited = { [weak coordinator] map in
             coordinator?.clearHover(in: map)
         }
+        coordinator.imageManipulator.attach(to: map)
+        map.imageManipulator = coordinator.imageManipulator
 
         let leftClick = NSClickGestureRecognizer(
             target: coordinator,
@@ -539,6 +610,16 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             coordinator.appliedMapStyle = appliedStyle
         }
         map.syncMapFileOverlay(tileSource)
+        let manipulator = coordinator.imageManipulator
+        manipulator.onCommit = onImageLayerChange
+        map.syncImageLayers(
+            imageLayers,
+            live: manipulator.liveLayer,
+            onPlace: onImageLayerChange
+        )
+        manipulator.select(
+            onImageLayerChange == nil ? nil : imageLayers.first { $0.id == selectedImageLayerID }
+        )
         // 렌더러를 만들기 전에 정해 둔다. 방식이 바뀌면 아래에서 경로를 다시 그린다.
         coordinator.routeLineWidth = routeColorMode.lineWidth(drawsSurface: surfaceRuns != nil)
         // count + 총거리 + 첫/끝 좌표만으로 트랙 변경을 감지한다.
@@ -756,6 +837,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var appliedMapStyle: AppliedMapStyle?
+        let imageManipulator = CourseImageLayerManipulator()
         var builtPointSignature: String = ""
         var unpavedOverlay: CourseUnpavedMultiPolyline?
         var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
@@ -1252,9 +1334,16 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             }
         }
 
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            imageManipulator.refreshHandles()
+        }
+
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? GarminTileOverlay {
                 return GarminMapRenderer(overlay: tiles, mapView: mapView)
+            }
+            if let image = overlay as? CourseImageOverlay {
+                return mapView.makeImageLayerRenderer(for: image)
             }
             if let unpaved = overlay as? CourseUnpavedMultiPolyline {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)

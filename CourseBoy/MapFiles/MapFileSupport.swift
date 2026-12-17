@@ -234,9 +234,9 @@ extension MKMapView {
         }
     }
 
-    /// 사용자 지도 파일 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
+    /// 사용자 지도 파일·이미지 레이어 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
     var routeOverlays: [MKOverlay] {
-        overlays.filter { !($0 is GarminTileOverlay) }
+        overlays.filter { !($0 is GarminTileOverlay) && !($0 is CourseImageOverlay) }
     }
 }
 

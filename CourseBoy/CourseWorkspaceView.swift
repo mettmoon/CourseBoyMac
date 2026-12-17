@@ -13,6 +13,10 @@ struct CourseWorkspaceView: View {
     @Binding var referenceRoutes: [CourseReferenceRoute]
     /// 섹션마다 잠깐 입힌 지도 선 모양(섹션 ID → 모양).
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
+    /// 지도에서 직접 조절하고 있는 이미지 레이어.
+    var selectedImageLayerID: Binding<UUID?> = .constant(nil)
+    /// 이미지 레이어 목록을 바꿨을 때 호출한다. 문서에 반영하고 실행 취소에 올린다.
+    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
     var fileURL: URL? = nil
     var onEdit: () -> Void
     var onShare: () -> Void
@@ -87,6 +91,8 @@ struct CourseWorkspaceView: View {
                     course: course,
                     sectionStyles: $sectionStyles,
                     referenceRoutes: $referenceRoutes,
+                    selectedImageLayerID: selectedImageLayerID,
+                    onImageLayersEdit: onImageLayersEdit,
                     hasSurface: surfaceStatus?.analysis != nil,
                     fileURL: fileURL,
                     selectedCueIDs: $selectedCueIDs,
@@ -138,9 +144,29 @@ struct CourseWorkspaceView: View {
         }
     }
 
+    /// 지도에서 끌어 바꾼(또는 지도가 처음 자리를 잡아 준) 이미지 레이어를 문서에 반영한다.
+    private func commitImageLayerFromMap(_ layer: CourseImageLayer, in course: CourseRecord) {
+        var layers = course.imageLayers
+        guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        let actionName = layers[index].isPlaced ? "이미지 조절" : "이미지 배치"
+        layers[index] = layer
+        onImageLayersEdit?(CourseImageLayerEdit(layers: layers, actionName: actionName))
+    }
+
     @ViewBuilder
     private func contentPane(trackPoints pts: [TrackPoint], course: CourseRecord) -> some View {
-        if pts.isEmpty {
+        if pts.isEmpty && !course.imageLayers.isEmpty {
+            // 경로가 아직 없어도 이미지를 먼저 깔고 맞춘 뒤 편집 화면에서 따라 그릴 수 있게 지도를 보여 준다.
+            RouteMapView(
+                trackPoints: [],
+                hoverInfo: $hoverInfo,
+                showsRouteColorMenu: false,
+                referenceRoutes: referenceRoutes,
+                imageLayers: course.imageLayers,
+                selectedImageLayerID: selectedImageLayerID,
+                onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0, in: course) }
+            )
+        } else if pts.isEmpty {
             ContentUnavailableView {
                 Label("경로 데이터 없음", systemImage: "map")
             } description: {
@@ -176,7 +202,10 @@ struct CourseWorkspaceView: View {
                     surfaceAnalysis: surfaceStatus?.analysis,
                     showsRouteColorMenu: false,
                     referenceRoutes: referenceRoutes,
-                    sectionOpacities: course.visibleSections.map { sectionStyles[$0.id]?.opacity ?? 1 }
+                    sectionOpacities: course.visibleSections.map { sectionStyles[$0.id]?.opacity ?? 1 },
+                    imageLayers: course.imageLayers,
+                    selectedImageLayerID: selectedImageLayerID,
+                    onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0, in: course) }
                 )
                 Divider()
                 ElevationChartView(

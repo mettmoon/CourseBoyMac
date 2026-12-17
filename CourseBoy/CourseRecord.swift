@@ -337,6 +337,9 @@ final class CourseRecord: ObservableObject, Identifiable {
     /// "코스 만들기"에서 선택한 Strava 구간 정보. CSB 저장 및 클립보드 복사에 사용한다.
     @Published var segmentSnapshots: [CourseSegmentSnapshot] = []
 
+    /// 지도 밑에 깔아 보는 외부 이미지들. 앞쪽일수록 위에 그린다. CSB에는 파일 경로와 배치만 저장한다.
+    @Published var imageLayers: [CourseImageLayer] = []
+
     init(title: String, sourceRouteID: String? = nil, sourceFilePath: String? = nil) {
         self.title = title
         self.sourceRouteID = sourceRouteID

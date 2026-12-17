@@ -52,6 +52,7 @@ enum CoursePlanFileCoder {
             let cuePoints = parseCuePoints(firstChild(of: root, named: "CuePoints"))
             course.sections = [CourseSection(routePoints: routePoints, legs: legs, cuePoints: cuePoints)]
         }
+        course.imageLayers = parseImageLayers(firstChild(of: root, named: "ImageLayers"))
 
         return course
     }
@@ -142,6 +143,31 @@ enum CoursePlanFileCoder {
         }
         root.addChild(sections)
 
+        // 이미지 레이어는 선택 요소라 없어도 읽힌다(버전은 올리지 않는다).
+        if !course.imageLayers.isEmpty {
+            let imageLayers = XMLElement(name: "ImageLayers")
+            for layer in course.imageLayers {
+                let element = XMLElement(name: "ImageLayer")
+                element.addAttribute(attribute("id", layer.id.uuidString))
+                element.addAttribute(attribute("name", layer.name))
+                element.addAttribute(attribute("path", layer.filePath))
+                element.addAttribute(attribute("lat", decimal(layer.centerLat, places: 7)))
+                element.addAttribute(attribute("lon", decimal(layer.centerLon, places: 7)))
+                element.addAttribute(attribute("widthMeters", decimal(layer.widthMeters, places: 2)))
+                element.addAttribute(attribute("aspect", decimal(layer.aspect, places: 6)))
+                element.addAttribute(attribute("rotation", decimal(layer.rotationDegrees, places: 2)))
+                element.addAttribute(attribute("opacity", decimal(layer.opacity, places: 3)))
+                if !layer.isVisible {
+                    element.addAttribute(attribute("hidden", "true"))
+                }
+                if let bookmark = layer.bookmark {
+                    element.addChild(textElement("Bookmark", bookmark.base64EncodedString()))
+                }
+                imageLayers.addChild(element)
+            }
+            root.addChild(imageLayers)
+        }
+
         let doc = XMLDocument(rootElement: root)
         doc.characterEncoding = "UTF-8"
         doc.version = "1.0"
@@ -166,6 +192,29 @@ enum CoursePlanFileCoder {
             colorHex: nonEmpty(element.attribute(forName: "color")?.stringValue),
             isHidden: element.attribute(forName: "hidden")?.stringValue == "true"
         )
+    }
+
+    private static func parseImageLayers(_ element: XMLElement?) -> [CourseImageLayer] {
+        children(of: element, named: "ImageLayer").compactMap { layer in
+            guard let path = nonEmpty(layer.attribute(forName: "path")?.stringValue) else { return nil }
+            let aspect = doubleAttribute(of: layer, named: "aspect") ?? 1
+            let opacity = doubleAttribute(of: layer, named: "opacity") ?? 0.6
+            return CourseImageLayer(
+                id: uuidAttribute(of: layer, named: "id") ?? UUID(),
+                filePath: path,
+                bookmark: nonEmpty(textChild(of: layer, named: "Bookmark"))
+                    .flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) },
+                name: nonEmpty(layer.attribute(forName: "name")?.stringValue)
+                    ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+                centerLat: doubleAttribute(of: layer, named: "lat") ?? 0,
+                centerLon: doubleAttribute(of: layer, named: "lon") ?? 0,
+                widthMeters: max(0, doubleAttribute(of: layer, named: "widthMeters") ?? 0),
+                aspect: aspect > 0 ? aspect : 1,
+                rotationDegrees: doubleAttribute(of: layer, named: "rotation") ?? 0,
+                opacity: min(max(opacity, CourseImageLayer.opacityRange.lowerBound), 1),
+                isVisible: layer.attribute(forName: "hidden")?.stringValue != "true"
+            )
+        }
     }
 
     private static func parseRoutePoints(_ element: XMLElement?) -> [CourseRoutePoint] {

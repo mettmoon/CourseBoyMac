@@ -13,7 +13,10 @@ struct CourseDocumentView: View {
     @State private var showingShare = false
     @State private var referenceRoutes: [CourseReferenceRoute] = []
     @State private var sectionStyles: [UUID: CourseSectionLineStyle] = [:]
+    /// 지도에서 직접 조절하고 있는 이미지 레이어.
+    @State private var selectedImageLayerID: UUID?
     @State private var registeredRecentFileURL: URL?
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Group {
@@ -32,6 +35,15 @@ struct CourseDocumentView: View {
                     container: container,
                     referenceRoutes: $referenceRoutes,
                     sectionStyles: $sectionStyles,
+                    selectedImageLayerID: $selectedImageLayerID,
+                    onImageLayersEdit: { edit in
+                        document.setImageLayers(
+                            edit.layers,
+                            undoManager: undoManager,
+                            actionName: edit.actionName,
+                            coalescingKey: edit.coalescingKey
+                        )
+                    },
                     fileURL: fileURL,
                     onEdit: { isEditing = true },
                     onShare: { showingShare = true },

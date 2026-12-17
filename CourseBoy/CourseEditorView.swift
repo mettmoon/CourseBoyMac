@@ -105,6 +105,8 @@ struct CourseEditorView: View {
 
     @AppStorage(MapStyleStorageKey.editor) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
     @AppStorage(RouteProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
+    @AppStorage(RouteEngineStorageKey.editor) private var routeEngineRaw: String = RouteEngine.defaultEngine.rawValue
+    @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
     /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
@@ -132,6 +134,28 @@ struct CourseEditorView: View {
             get: { OSRMRouteProfile(rawValue: routeProfileRaw) ?? .defaultProfile },
             set: { routeProfileRaw = $0.rawValue }
         )
+    }
+
+    private var routeEngine: Binding<RouteEngine> {
+        Binding(
+            get: { RouteEngine(rawValue: routeEngineRaw) ?? .defaultEngine },
+            set: { routeEngineRaw = $0.rawValue }
+        )
+    }
+
+    private var brouterProfile: Binding<BRouterProfile> {
+        Binding(
+            get: { BRouterProfile(rawValue: brouterProfileRaw) ?? .defaultProfile },
+            set: { brouterProfileRaw = $0.rawValue }
+        )
+    }
+
+    /// 지금 고른 엔진과 그 엔진의 프로필.
+    private var routingChoice: RouteRoutingChoice {
+        switch routeEngine.wrappedValue {
+        case .osrm: return .osrm(routeProfile.wrappedValue)
+        case .brouter: return .brouter(brouterProfile.wrappedValue)
+        }
     }
 
     init(
@@ -390,7 +414,7 @@ struct CourseEditorView: View {
                         selectedImageLayerID: selectedImageLayerID,
                         onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0) },
                         referenceRoutes: referenceRoutes,
-                        routingProfile: routeProfile.wrappedValue,
+                        routingProfile: routingChoice,
                         toolState: toolState,
                         editTool: toolState.tool,
                         toolCursor: toolState.cursor,
@@ -854,7 +878,14 @@ struct CourseEditorView: View {
         }
 
         ToolbarItem {
-            RouteProfilePicker(selection: routeProfile)
+            RouteEnginePicker(selection: routeEngine)
+        }
+
+        ToolbarItem {
+            switch routeEngine.wrappedValue {
+            case .osrm: RouteProfilePicker(selection: routeProfile)
+            case .brouter: BRouterProfilePicker(selection: brouterProfile)
+            }
         }
 
         ToolbarSpacer(.flexible)
@@ -945,6 +976,39 @@ private struct RouteProfilePicker: View {
         .labelsHidden()
         .fixedSize()
         .help("경로 계산 프로필")
+    }
+}
+
+private struct BRouterProfilePicker: View {
+    @Binding var selection: BRouterProfile
+
+    var body: some View {
+        Picker("라우팅 프로필", selection: $selection) {
+            ForEach(BRouterProfile.allCases) { profile in
+                Label(profile.label, systemImage: profile.symbol)
+                    .tag(profile)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("경로 계산 프로필")
+    }
+}
+
+private struct RouteEnginePicker: View {
+    @Binding var selection: RouteEngine
+
+    var body: some View {
+        Picker("경로 엔진", selection: $selection) {
+            ForEach(RouteEngine.allCases) { engine in
+                Text(engine.label).tag(engine)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .help("경로 계산 엔진: \(selection.label) (\(selection.detail))")
     }
 }
 
@@ -2091,7 +2155,7 @@ struct CourseEditMapView: NSViewRepresentable {
     var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
     /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
     var referenceRoutes: [CourseReferenceRoute] = []
-    var routingProfile: OSRMRouteProfile = .defaultProfile
+    var routingProfile: RouteRoutingChoice = .defaultChoice
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
     var toolState: CourseEditToolState
     /// 도구·커서가 바뀌면 지도를 다시 맞추도록 값으로도 받는다.
@@ -2225,7 +2289,7 @@ struct CourseEditMapView: NSViewRepresentable {
         var onDeselectFocus: () -> Void
         var onSelectRoute: ((Double) -> Void)?
         var onSearchInVisibleRect: (MKMapRect) -> Void
-        var routingProfile: OSRMRouteProfile
+        var routingProfile: RouteRoutingChoice
         var toolState: CourseEditToolState
         var onBladeSplit: ((Double) -> Void)?
         private var appliedTool: CourseEditTool = .selection
@@ -2272,7 +2336,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         init(draft: CourseEditorDraft, isCalculatingBinding: Binding<Bool>,
              searchResultsBinding: Binding<[KakaoLocalResult]>,
-             routingProfile: OSRMRouteProfile,
+             routingProfile: RouteRoutingChoice,
              toolState: CourseEditToolState,
              onSelectCue: @escaping (UUID) -> Void,
              onDeselectFocus: @escaping () -> Void,
@@ -2886,7 +2950,7 @@ struct CourseEditMapView: NSViewRepresentable {
             let sectionID = draft.selectedSectionID
             isCalculatingBinding.wrappedValue = true
             Task {
-                let seg = await OSRMRouter.shared.route(from: prev, to: newRP, profile: profile)
+                let seg = await CourseRouter.route(from: prev, to: newRP, profile: profile)
                 await MainActor.run {
                     guard draft.selectedSectionID == sectionID else {
                         isCalculatingBinding.wrappedValue = false
@@ -3025,8 +3089,8 @@ struct CourseEditMapView: NSViewRepresentable {
             let nextRP = idx < draft.routePoints.count - 1 ? draft.routePoints[idx + 1] : nil
             let sectionID = draft.selectedSectionID
             Task {
-                if let p = prevRP { await OSRMRouter.shared.invalidate(from: p, to: currRP) }
-                if let n = nextRP { await OSRMRouter.shared.invalidate(from: currRP, to: n) }
+                if let p = prevRP { await CourseRouter.invalidate(from: p, to: currRP) }
+                if let n = nextRP { await CourseRouter.invalidate(from: currRP, to: n) }
             }
 
             // 중간 삭제이면 인접 구간 재계산
@@ -3040,7 +3104,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 Task {
                     let segment = joiningKind == .straight
                         ? Self.straightSegment(from: prev, to: next)
-                        : await OSRMRouter.shared.route(from: prev, to: next, profile: profile)
+                        : await CourseRouter.route(from: prev, to: next, profile: profile)
                     await MainActor.run {
                         guard draft.selectedSectionID == sectionID else {
                             isCalculatingBinding.wrappedValue = false
@@ -3208,8 +3272,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 let newCoord = ann.coordinate
                 let oldRP = draft.routePoints[idx]
                 Task {
-                    if idx > 0 { await OSRMRouter.shared.invalidate(from: draft.routePoints[idx-1], to: oldRP) }
-                    if idx < draft.routePoints.count - 1 { await OSRMRouter.shared.invalidate(from: oldRP, to: draft.routePoints[idx+1]) }
+                    if idx > 0 { await CourseRouter.invalidate(from: draft.routePoints[idx-1], to: oldRP) }
+                    if idx < draft.routePoints.count - 1 { await CourseRouter.invalidate(from: oldRP, to: draft.routePoints[idx+1]) }
                 }
 
                 let newRP = CourseRoutePoint(lat: newCoord.latitude, lon: newCoord.longitude)
@@ -3224,14 +3288,14 @@ struct CourseEditMapView: NSViewRepresentable {
                     if idx > 0 && idx - 1 < segs.count {
                         segs[idx - 1] = currentLegKinds[idx - 1] == .straight
                             ? Self.straightSegment(from: routePoints[idx - 1], to: newRP)
-                            : await OSRMRouter.shared.route(
+                            : await CourseRouter.route(
                                 from: routePoints[idx - 1], to: newRP, profile: profile
                             )
                     }
                     if idx < routePoints.count - 1 && idx < segs.count {
                         segs[idx] = currentLegKinds[idx] == .straight
                             ? Self.straightSegment(from: newRP, to: routePoints[idx + 1])
-                            : await OSRMRouter.shared.route(
+                            : await CourseRouter.route(
                                 from: newRP, to: routePoints[idx + 1], profile: profile
                             )
                     }

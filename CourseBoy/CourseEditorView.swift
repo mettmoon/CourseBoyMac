@@ -422,7 +422,9 @@ struct CourseEditorView: View {
                 Text("경로를 추가하면 고도 그래프가 표시됩니다.")
             }
             // 안내문은 제 글자 폭만 차지하므로, 넓혀 두지 않으면 위아래 분할 전체가 그 폭으로 줄어든다.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 높이는 고도 그래프가 들어설 만큼만 잡아, 빈 코스에서도 지도가 나머지를 다 쓰게 한다.
+            .frame(maxWidth: .infinity)
+            .frame(height: 180)
         } else {
             ElevationChartView(
                 trackPoints: pts,

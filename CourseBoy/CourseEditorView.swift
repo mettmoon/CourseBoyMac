@@ -107,6 +107,7 @@ struct CourseEditorView: View {
     @AppStorage(RouteProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.editor) private var routeEngineRaw: String = RouteEngine.defaultEngine.rawValue
     @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
+    @AppStorage(RouteEngineStorageKey.offlineProfile) private var offlineProfileRaw: String = MapRouteProfile.defaultProfile.rawValue
     /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
@@ -136,10 +137,26 @@ struct CourseEditorView: View {
         )
     }
 
+    /// 고를 수 있는 엔진. 오프라인 지도는 경로 탐색 정보가 있는 지도 파일을 넣었을 때만 나온다.
+    private var availableEngines: [RouteEngine] {
+        RouteEngine.allCases.filter { $0 != .offline || MapFileStore.shared.routeSource != nil }
+    }
+
     private var routeEngine: Binding<RouteEngine> {
         Binding(
-            get: { RouteEngine(rawValue: routeEngineRaw) ?? .defaultEngine },
+            get: {
+                let engine = RouteEngine(rawValue: routeEngineRaw) ?? .defaultEngine
+                // 지도 파일을 뺀 뒤에는 기본 엔진으로 돌아간다.
+                return availableEngines.contains(engine) ? engine : .defaultEngine
+            },
             set: { routeEngineRaw = $0.rawValue }
+        )
+    }
+
+    private var offlineProfile: Binding<MapRouteProfile> {
+        Binding(
+            get: { MapRouteProfile(rawValue: offlineProfileRaw) ?? .defaultProfile },
+            set: { offlineProfileRaw = $0.rawValue }
         )
     }
 
@@ -155,6 +172,7 @@ struct CourseEditorView: View {
         switch routeEngine.wrappedValue {
         case .osrm: return .osrm(routeProfile.wrappedValue)
         case .brouter: return .brouter(brouterProfile.wrappedValue)
+        case .offline: return .offline(offlineProfile.wrappedValue)
         }
     }
 
@@ -878,13 +896,14 @@ struct CourseEditorView: View {
         }
 
         ToolbarItem {
-            RouteEnginePicker(selection: routeEngine)
+            RouteEnginePicker(selection: routeEngine, engines: availableEngines)
         }
 
         ToolbarItem {
             switch routeEngine.wrappedValue {
             case .osrm: RouteProfilePicker(selection: routeProfile)
             case .brouter: BRouterProfilePicker(selection: brouterProfile)
+            case .offline: OfflineProfilePicker(selection: offlineProfile)
             }
         }
 
@@ -996,12 +1015,30 @@ private struct BRouterProfilePicker: View {
     }
 }
 
+private struct OfflineProfilePicker: View {
+    @Binding var selection: MapRouteProfile
+
+    var body: some View {
+        Picker("라우팅 프로필", selection: $selection) {
+            ForEach(MapRouteProfile.allCases) { profile in
+                Label(profile.label, systemImage: profile.symbol)
+                    .tag(profile)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("경로 계산 프로필")
+    }
+}
+
 private struct RouteEnginePicker: View {
     @Binding var selection: RouteEngine
+    var engines: [RouteEngine] = RouteEngine.allCases
 
     var body: some View {
         Picker("경로 엔진", selection: $selection) {
-            ForEach(RouteEngine.allCases) { engine in
+            ForEach(engines) { engine in
                 Text(engine.label).tag(engine)
             }
         }

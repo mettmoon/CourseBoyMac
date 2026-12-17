@@ -14,6 +14,10 @@ struct CourseCuesheetSidebar: View {
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
     /// 지도에 참고로 함께 그리는 다른 코스 파일들.
     @Binding var referenceRoutes: [CourseReferenceRoute]
+    /// 지도에서 직접 조절하고 있는 이미지 레이어.
+    var selectedImageLayerID: Binding<UUID?> = .constant(nil)
+    /// 이미지 레이어 목록을 바꿨을 때 호출한다. nil이면 이미지를 넣을 수 없다.
+    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     /// 보고 있는 코스의 파일.
@@ -43,7 +47,13 @@ struct CourseCuesheetSidebar: View {
 
             Divider()
 
-            CourseReferenceSectionView(references: $referenceRoutes, hostFileURL: fileURL)
+            CourseReferenceSectionView(
+                references: $referenceRoutes,
+                hostFileURL: fileURL,
+                imageLayers: course.imageLayers,
+                selectedImageLayerID: selectedImageLayerID,
+                onImageLayersEdit: onImageLayersEdit
+            )
 
             Divider()
 

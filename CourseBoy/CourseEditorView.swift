@@ -356,6 +356,7 @@ struct CourseEditorView: View {
                         sectionOpacities: sectionStyles.compactMapValues { $0.opacity == 1 ? nil : $0.opacity },
                         unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         showsCues: showsCuesheet,
+                        imageLayers: course.imageLayers,
                         routingProfile: routeProfile.wrappedValue,
                         toolState: toolState,
                         editTool: toolState.tool,
@@ -2026,6 +2027,8 @@ struct CourseEditMapView: NSViewRepresentable {
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
     /// 큐시트 핀을 지도에 그릴지.
     var showsCues: Bool = true
+    /// 코스 선 밑에 깔아 보는 외부 이미지들. 편집 화면에서는 보이기만 하고 조절은 보기 화면에서 한다.
+    var imageLayers: [CourseImageLayer] = []
     var routingProfile: OSRMRouteProfile = .defaultProfile
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
     var toolState: CourseEditToolState
@@ -2110,6 +2113,7 @@ struct CourseEditMapView: NSViewRepresentable {
             context.coordinator.appliedMapStyle = style
         }
         map.syncMapFileOverlay(tileSource)
+        map.syncImageLayers(imageLayers)
         context.coordinator.draft = draft
         context.coordinator.hoverInfoBinding = $hoverInfo
         context.coordinator.onSelectCue = onSelectCue
@@ -3177,6 +3181,9 @@ struct CourseEditMapView: NSViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? GarminTileOverlay {
                 return GarminMapRenderer(overlay: tiles, mapView: mapView)
+            }
+            if let image = overlay as? CourseImageOverlay {
+                return mapView.makeImageLayerRenderer(for: image)
             }
             if let unpaved = overlay as? CourseUnpavedMultiPolyline {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)

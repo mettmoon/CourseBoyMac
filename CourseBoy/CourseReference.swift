@@ -262,12 +262,29 @@ final class RouteLineColorPanel: NSObject {
     }
 }
 
-/// 코스 보기 화면 왼쪽 창의 '외부파일' 목록. 지도에 참고로 함께 그릴 다른 코스 파일을 레이어처럼 다룬다.
-/// 파일마다 보임/숨김, 선 색, 투명도를 정하고 뺄 수 있다.
+/// 이미지 레이어 목록에서 일어난 변경. 문서에 반영하고 실행 취소에 올리는 데 쓴다.
+struct CourseImageLayerEdit {
+    var layers: [CourseImageLayer]
+    var actionName: String
+    /// 슬라이더처럼 잇달아 오는 변경을 실행 취소 한 번으로 묶는 열쇠.
+    var coalescingKey: String? = nil
+}
+
+/// 코스 보기 화면 왼쪽 창의 '외부파일' 목록. 지도에 참고로 함께 그릴 다른 코스 파일과 이미지를 레이어처럼 다룬다.
+/// 코스 파일마다 보임/숨김, 선 색, 투명도를 정하고 뺄 수 있다(창이 열려 있는 동안만 유지).
+/// 이미지는 보임/숨김, 투명도, 크기, 회전을 정하고 지도에서 직접 끌어 맞출 수 있다(코스 파일에 저장).
 struct CourseReferenceSectionView: View {
     @Binding var references: [CourseReferenceRoute]
     /// 보고 있는 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
     var hostFileURL: URL?
+    /// 코스 선 밑에 깔아 보는 이미지들.
+    var imageLayers: [CourseImageLayer] = []
+    /// 지도에서 직접 조절하고 있는 이미지.
+    var selectedImageLayerID: Binding<UUID?> = .constant(nil)
+    /// nil이면 이미지를 넣을 수 없다.
+    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
+
+    private var itemCount: Int { references.count + imageLayers.count }
 
     private static let rowHeight: CGFloat = 32
 
@@ -277,7 +294,7 @@ struct CourseReferenceSectionView: View {
                 Text("외부파일")
                     .font(.subheadline.bold())
                 Spacer()
-                Text("\(references.count)개")
+                Text("\(itemCount)개")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {
@@ -286,13 +303,15 @@ struct CourseReferenceSectionView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .help("지도에 함께 볼 코스 파일 추가")
+                .help(onImageLayersEdit == nil ? "지도에 함께 볼 코스 파일 추가" : "지도에 함께 볼 코스 파일·이미지 추가")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            if references.isEmpty {
-                Text("다른 코스 파일을 추가하면 지도에 함께 그립니다.")
+            if itemCount == 0 {
+                Text(onImageLayersEdit == nil
+                     ? "다른 코스 파일을 추가하면 지도에 함께 그립니다."
+                     : "다른 코스 파일이나 이미지를 추가하면 지도에 함께 그립니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -304,10 +323,25 @@ struct CourseReferenceSectionView: View {
                         ForEach($references) { $reference in
                             row($reference)
                         }
+                        ForEach(imageLayers) { layer in
+                            CourseImageLayerRow(
+                                layer: layer,
+                                isAdjusting: selectedImageLayerID.wrappedValue == layer.id,
+                                onChange: { updated, actionName, key in updateImageLayer(updated, actionName, key) },
+                                onToggleAdjust: {
+                                    selectedImageLayerID.wrappedValue =
+                                        selectedImageLayerID.wrappedValue == layer.id ? nil : layer.id
+                                },
+                                onRelink: { relinkImageLayer(layer) },
+                                onRemove: { removeImageLayer(layer) }
+                            )
+                            .frame(height: Self.rowHeight)
+                            .padding(.horizontal, 6)
+                        }
                     }
                     .padding(.horizontal, 6)
                 }
-                .frame(height: min(CGFloat(references.count) * Self.rowHeight, 140))
+                .frame(height: min(CGFloat(itemCount) * Self.rowHeight, 140))
                 .padding(.bottom, 6)
             }
         }
@@ -381,16 +415,27 @@ struct CourseReferenceSectionView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = CourseDocument.readableContentTypes
+        panel.allowedContentTypes = CourseDocument.readableContentTypes + (onImageLayersEdit == nil ? [] : [.image])
         panel.prompt = "추가"
-        panel.message = "지도에 함께 볼 코스 파일을 고르세요."
+        panel.message = onImageLayersEdit == nil
+            ? "지도에 함께 볼 코스 파일을 고르세요."
+            : "지도에 함께 볼 코스 파일이나 이미지를 고르세요."
 
         guard panel.runModal() == .OK else { return }
 
         let hostURL = hostFileURL?.standardizedFileURL
         var failed: [String] = []
+        var addedImages: [CourseImageLayer] = []
         for url in panel.urls {
             let standardized = url.standardizedFileURL
+            if onImageLayersEdit != nil, CourseImageLayer.isImageFile(url) {
+                if let layer = CourseImageLayer.make(from: url) {
+                    addedImages.append(layer)
+                } else {
+                    failed.append(url.lastPathComponent)
+                }
+                continue
+            }
             guard standardized != hostURL,
                   !references.contains(where: { $0.fileURL == standardized }) else { continue }
             let colorIndex = CourseReferenceRoute.nextColorIndex(used: references.map(\.colorIndex))
@@ -401,13 +446,261 @@ struct CourseReferenceSectionView: View {
             }
         }
 
+        if !addedImages.isEmpty {
+            // 새로 넣은 이미지가 맨 위에 오게 앞에 넣고, 바로 지도에서 맞출 수 있게 고른다.
+            onImageLayersEdit?(CourseImageLayerEdit(layers: addedImages + imageLayers, actionName: "이미지 추가"))
+            selectedImageLayerID.wrappedValue = addedImages.first?.id
+        }
+
         if !failed.isEmpty {
             NSSound.beep()
             let alert = NSAlert()
-            alert.messageText = "코스 파일을 불러올 수 없습니다."
+            alert.messageText = "파일을 불러올 수 없습니다."
             alert.informativeText = failed.joined(separator: "\n")
             alert.alertStyle = .warning
             alert.runModal()
+        }
+    }
+}
+
+// MARK: - 이미지 레이어
+
+extension CourseReferenceSectionView {
+    fileprivate func updateImageLayer(_ updated: CourseImageLayer, _ actionName: String, _ coalescingKey: String?) {
+        var layers = imageLayers
+        guard let index = layers.firstIndex(where: { $0.id == updated.id }) else { return }
+        layers[index] = updated
+        onImageLayersEdit?(CourseImageLayerEdit(layers: layers, actionName: actionName, coalescingKey: coalescingKey))
+    }
+
+    fileprivate func removeImageLayer(_ layer: CourseImageLayer) {
+        if selectedImageLayerID.wrappedValue == layer.id { selectedImageLayerID.wrappedValue = nil }
+        onImageLayersEdit?(CourseImageLayerEdit(
+            layers: imageLayers.filter { $0.id != layer.id },
+            actionName: "이미지 빼기"
+        ))
+    }
+
+    /// 옮겼거나 지운 이미지 파일을 다시 고른다. 배치는 그대로 두고 비율만 새 그림에 맞춘다.
+    @MainActor
+    fileprivate func relinkImageLayer(_ layer: CourseImageLayer) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "연결"
+        panel.message = "‘\(layer.name)’ 이미지 파일을 고르세요.\n이전 위치: \(layer.filePath)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let fresh = CourseImageLayer.make(from: url) else {
+            NSSound.beep()
+            return
+        }
+        var updated = layer
+        updated.filePath = fresh.filePath
+        updated.bookmark = fresh.bookmark
+        updated.name = fresh.name
+        updated.aspect = fresh.aspect
+        if let image = CourseImageLayerStore.shared.image(for: fresh) {
+            CourseImageLayerStore.shared.store(image, for: updated)
+        }
+        updateImageLayer(updated, "이미지 다시 연결", nil)
+    }
+}
+
+/// '외부파일' 목록의 이미지 한 줄. 보임/숨김, 모양 팝오버(투명도·크기·회전), 지도에서 조절, 빼기.
+private struct CourseImageLayerRow: View {
+    var layer: CourseImageLayer
+    var isAdjusting: Bool
+    /// 인자: 바뀐 레이어, 실행 취소 이름, 잇단 변경을 묶는 열쇠.
+    var onChange: (CourseImageLayer, String, String?) -> Void
+    var onToggleAdjust: () -> Void
+    var onRelink: () -> Void
+    var onRemove: () -> Void
+
+    @State private var showsStyle = false
+
+    private var isMissing: Bool { CourseImageLayerStore.shared.isMissing(layer) }
+
+    private var percentText: String { "\(Int((layer.opacity * 100).rounded()))%" }
+
+    private var widthText: String {
+        guard layer.isPlaced else { return "-" }
+        return layer.widthMeters >= 1000
+            ? String(format: "%.2f km", layer.widthMeters / 1000)
+            : String(format: "%.0f m", layer.widthMeters)
+    }
+
+    var body: some View {
+        let missing = isMissing
+        HStack(spacing: 8) {
+            Button {
+                var updated = layer
+                updated.isVisible.toggle()
+                onChange(updated, updated.isVisible ? "이미지 보이기" : "이미지 숨기기", nil)
+            } label: {
+                Image(systemName: layer.isVisible ? "eye" : "eye.slash")
+                    .foregroundStyle(layer.isVisible ? .secondary : .tertiary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(layer.isVisible ? "숨기기" : "보이기")
+
+            if missing {
+                Button(action: onRelink) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                        .frame(width: 40, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("이미지 파일을 찾을 수 없습니다. 눌러서 다시 연결합니다.\n\(layer.filePath)")
+            } else {
+                Button {
+                    showsStyle = true
+                } label: {
+                    Image(systemName: "photo")
+                        .foregroundStyle(.secondary)
+                        .opacity(max(layer.opacity, 0.3))
+                        .frame(width: 40, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!layer.isVisible)
+                .help("투명도 \(percentText)·크기·회전")
+                .accessibilityLabel("이미지 투명도와 크기, 회전")
+                .popover(isPresented: $showsStyle, arrowEdge: .trailing) { stylePopover }
+            }
+
+            Text(layer.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .opacity(layer.isVisible && !missing ? 1 : 0.45)
+                .help(layer.filePath)
+
+            Spacer(minLength: 4)
+
+            if !missing {
+                Button(action: onToggleAdjust) {
+                    Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                        .foregroundStyle(isAdjusting ? Color.accentColor : .secondary)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            isAdjusting ? Color.accentColor.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!layer.isVisible)
+                .help(isAdjusting ? "지도에서 조절 끝내기" : "지도에서 끌어서 위치·크기·회전 조절")
+                .accessibilityLabel("지도에서 조절")
+            }
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("빼기")
+        }
+    }
+
+    private var opacityBinding: Binding<Double> {
+        Binding(
+            get: { layer.opacity },
+            set: { value in
+                var updated = layer
+                updated.opacity = value
+                onChange(updated, "이미지 투명도 변경", "opacity:\(layer.id)")
+            }
+        )
+    }
+
+    /// 크기는 10 m부터 수천 km까지 넓어서 슬라이더는 로그 눈금으로 움직인다.
+    private var logWidthBinding: Binding<Double> {
+        Binding(
+            get: { log10(max(layer.widthMeters, CourseImageLayer.widthRange.lowerBound)) },
+            set: { value in
+                var updated = layer
+                updated.widthMeters = pow(10, value)
+                onChange(updated, "이미지 크기 변경", "width:\(layer.id)")
+            }
+        )
+    }
+
+    private var rotationBinding: Binding<Double> {
+        Binding(
+            get: { layer.rotationDegrees },
+            set: { value in
+                var updated = layer
+                updated.rotationDegrees = value.rounded()
+                onChange(updated, "이미지 회전", "rotation:\(layer.id)")
+            }
+        )
+    }
+
+    private var stylePopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sliderRow("투명도", valueText: percentText) {
+                Slider(value: opacityBinding, in: CourseImageLayer.opacityRange)
+            }
+            sliderRow("크기 (가로)", valueText: widthText) {
+                Slider(
+                    value: logWidthBinding,
+                    in: log10(CourseImageLayer.widthRange.lowerBound)...log10(CourseImageLayer.widthRange.upperBound)
+                )
+                .disabled(!layer.isPlaced)
+            }
+            sliderRow("회전", valueText: "\(Int(layer.rotationDegrees.rounded()))°") {
+                Slider(value: rotationBinding, in: -180...180)
+            }
+
+            HStack {
+                Button("화면에 맞추기") {
+                    var updated = layer
+                    // 크기를 비우면 지도가 지금 보이는 화면 가운데에 다시 놓는다.
+                    updated.widthMeters = 0
+                    onChange(updated, "이미지를 화면에 맞추기", nil)
+                }
+                .help("지금 지도에 보이는 화면 가운데에 맞춰 다시 놓습니다.")
+                Button("회전 초기화") {
+                    var updated = layer
+                    updated.rotationDegrees = 0
+                    onChange(updated, "이미지 회전", nil)
+                }
+                .disabled(layer.rotationDegrees == 0)
+                Spacer()
+            }
+            .controlSize(.small)
+
+            Text("위치는 목록의 조절 버튼을 켜고 지도에서 끌어서 맞춥니다. 배치는 코스 파일에 저장됩니다.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    private func sliderRow(
+        _ title: String, valueText: String, @ViewBuilder slider: () -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                slider()
+                    .controlSize(.small)
+                Text(valueText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 64, alignment: .trailing)
+            }
         }
     }
 }

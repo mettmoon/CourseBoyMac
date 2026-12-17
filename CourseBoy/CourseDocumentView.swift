@@ -24,6 +24,10 @@ struct CourseDocumentView: View {
                 CourseEditorView(
                     course: document.course,
                     sectionStyles: $sectionStyles,
+                    referenceRoutes: $referenceRoutes,
+                    selectedImageLayerID: $selectedImageLayerID,
+                    onImageLayersEdit: { applyImageLayersEdit($0) },
+                    fileURL: fileURL,
                     onSave: { isEditing = false },
                     onCancel: { isEditing = false }
                 )
@@ -36,14 +40,7 @@ struct CourseDocumentView: View {
                     referenceRoutes: $referenceRoutes,
                     sectionStyles: $sectionStyles,
                     selectedImageLayerID: $selectedImageLayerID,
-                    onImageLayersEdit: { edit in
-                        document.setImageLayers(
-                            edit.layers,
-                            undoManager: undoManager,
-                            actionName: edit.actionName,
-                            coalescingKey: edit.coalescingKey
-                        )
-                    },
+                    onImageLayersEdit: { applyImageLayersEdit($0) },
                     fileURL: fileURL,
                     onEdit: { isEditing = true },
                     onShare: { showingShare = true },
@@ -74,6 +71,16 @@ struct CourseDocumentView: View {
                 canShare: !isEditing && !document.course.allTrackPoints.isEmpty,
                 canCopySegmentInfo: !document.course.segmentSnapshots.isEmpty
             )
+        )
+    }
+
+    /// 보기·편집 화면에서 바꾼 이미지 레이어를 문서에 반영하고 실행 취소에 올린다.
+    private func applyImageLayersEdit(_ edit: CourseImageLayerEdit) {
+        document.setImageLayers(
+            edit.layers,
+            undoManager: undoManager,
+            actionName: edit.actionName,
+            coalescingKey: edit.coalescingKey
         )
     }
 

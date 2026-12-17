@@ -373,6 +373,9 @@ final class CourseImageLayerManipulator {
     weak var map: MKMapView?
     let handlesView = CourseImageHandlesView()
     var onCommit: ((CourseImageLayer) -> Void)?
+    /// true를 돌려주면 그 자리(지도 뷰 좌표)에서 누른 것은 이미지 조작으로 받지 않고 지도에 넘긴다.
+    /// 편집 화면에서 RoutePoint 끌기·화면 이동·줌 드래그와 겹치지 않게 하는 데 쓴다.
+    var shouldIgnore: ((CGPoint) -> Bool)?
 
     /// 지금 고른 레이어. 끄는 동안에는 끌고 있는 자리다.
     private(set) var layer: CourseImageLayer?
@@ -396,6 +399,7 @@ final class CourseImageLayerManipulator {
     func detach() {
         handlesView.removeFromSuperview()
         onCommit = nil
+        shouldIgnore = nil
         map = nil
     }
 
@@ -434,6 +438,7 @@ final class CourseImageLayerManipulator {
     /// 지도 뷰 좌표의 `point`에서 누른 것이 이미지 조작이면 시작하고 true를 돌려준다.
     func mouseDown(at point: CGPoint) -> Bool {
         guard let map, let layer, let geometry = geometry(), let origin = mapPoint(at: point) else { return false }
+        if shouldIgnore?(point) == true { return false }
         let local = handlesView.convert(point, from: map)
         func hits(_ target: CGPoint) -> Bool {
             hypot(target.x - local.x, target.y - local.y) <= Self.hitRadius

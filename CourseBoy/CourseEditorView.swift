@@ -69,6 +69,14 @@ struct CourseEditorView: View {
     @ObservedObject var course: CourseRecord
     /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양). 보기 화면과 함께 쓰고 파일에 저장하지 않는다.
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들. 보기 화면과 함께 쓴다.
+    @Binding var referenceRoutes: [CourseReferenceRoute]
+    /// 지도에서 직접 조절하고 있는 이미지 레이어. 보기 화면과 함께 쓴다.
+    @Binding var selectedImageLayerID: UUID?
+    /// 이미지 레이어 목록을 바꿨을 때 호출한다. 이미지는 편집 초안이 아니라 문서에 바로 반영한다.
+    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)?
+    /// 편집하는 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
+    var fileURL: URL?
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -129,11 +137,19 @@ struct CourseEditorView: View {
     init(
         course: CourseRecord,
         sectionStyles: Binding<[UUID: CourseSectionLineStyle]> = .constant([:]),
+        referenceRoutes: Binding<[CourseReferenceRoute]> = .constant([]),
+        selectedImageLayerID: Binding<UUID?> = .constant(nil),
+        onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil,
+        fileURL: URL? = nil,
         onSave: (() -> Void)? = nil,
         onCancel: (() -> Void)? = nil
     ) {
         self.course = course
         _sectionStyles = sectionStyles
+        _referenceRoutes = referenceRoutes
+        _selectedImageLayerID = selectedImageLayerID
+        self.onImageLayersEdit = onImageLayersEdit
+        self.fileURL = fileURL
         self.onSave = onSave
         self.onCancel = onCancel
         _draft = State(initialValue: CourseEditorDraft(from: course))
@@ -146,6 +162,11 @@ struct CourseEditorView: View {
             CourseEditorCuesheetSidebar(
                 draft: draft,
                 sectionStyles: $sectionStyles,
+                referenceRoutes: $referenceRoutes,
+                imageLayers: course.imageLayers,
+                selectedImageLayerID: $selectedImageLayerID,
+                onImageLayersEdit: onImageLayersEdit,
+                fileURL: fileURL,
                 hasSurface: surfaceStatus?.analysis != nil,
                 selectedCueID: $selectedCueID,
                 onEditCue: { editingCueID = $0 }
@@ -297,6 +318,15 @@ struct CourseEditorView: View {
         return startIndex == endIndex ? startIndex : nil
     }
 
+    /// 지도에서 끌어 바꾼(또는 지도가 처음 자리를 잡아 준) 이미지 레이어를 문서에 반영한다.
+    private func commitImageLayerFromMap(_ layer: CourseImageLayer) {
+        var layers = course.imageLayers
+        guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        let actionName = layers[index].isPlaced ? "이미지 조절" : "이미지 배치"
+        layers[index] = layer
+        onImageLayersEdit?(CourseImageLayerEdit(layers: layers, actionName: actionName))
+    }
+
     // MARK: - 우측 인스펙터
 
     @ViewBuilder
@@ -357,6 +387,9 @@ struct CourseEditorView: View {
                         unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         showsCues: showsCuesheet,
                         imageLayers: course.imageLayers,
+                        selectedImageLayerID: selectedImageLayerID,
+                        onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0) },
+                        referenceRoutes: referenceRoutes,
                         routingProfile: routeProfile.wrappedValue,
                         toolState: toolState,
                         editTool: toolState.tool,
@@ -382,6 +415,12 @@ struct CourseEditorView: View {
                         MapStylePicker(selection: mapStyle)
                     }
                     .padding(8)
+                }
+                .overlay(alignment: .top) {
+                    if let id = selectedImageLayerID,
+                       let layer = course.imageLayers.first(where: { $0.id == id }) {
+                        CourseImageAdjustBanner(layer: layer) { selectedImageLayerID = nil }
+                    }
                 }
                 .overlay(alignment: .topLeading) {
                     if isCalculating {
@@ -916,6 +955,13 @@ private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
     /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양). 편집 화면은 투명도만 쓴다.
     @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들.
+    @Binding var referenceRoutes: [CourseReferenceRoute]
+    /// 코스 선 밑에 깔아 보는 이미지들.
+    var imageLayers: [CourseImageLayer] = []
+    @Binding var selectedImageLayerID: UUID?
+    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
+    var fileURL: URL? = nil
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     @Binding var selectedCueID: UUID?
@@ -944,6 +990,16 @@ private struct CourseEditorCuesheetSidebar: View {
 
         VStack(spacing: 0) {
             sectionList
+
+            Divider()
+
+            CourseReferenceSectionView(
+                references: $referenceRoutes,
+                hostFileURL: fileURL,
+                imageLayers: imageLayers,
+                selectedImageLayerID: $selectedImageLayerID,
+                onImageLayersEdit: onImageLayersEdit
+            )
 
             Divider()
 
@@ -2027,8 +2083,14 @@ struct CourseEditMapView: NSViewRepresentable {
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
     /// 큐시트 핀을 지도에 그릴지.
     var showsCues: Bool = true
-    /// 코스 선 밑에 깔아 보는 외부 이미지들. 편집 화면에서는 보이기만 하고 조절은 보기 화면에서 한다.
+    /// 코스 선 밑에 깔아 보는 외부 이미지들.
     var imageLayers: [CourseImageLayer] = []
+    /// 지도에서 직접 조절하는 이미지 레이어. nil이면 조절하지 않는다.
+    var selectedImageLayerID: UUID? = nil
+    /// 지도에서 이미지 레이어의 자리·크기·회전을 바꿨을 때 호출한다.
+    var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
+    /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
+    var referenceRoutes: [CourseReferenceRoute] = []
     var routingProfile: OSRMRouteProfile = .defaultProfile
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
     var toolState: CourseEditToolState
@@ -2059,7 +2121,9 @@ struct CourseEditMapView: NSViewRepresentable {
             hover.onRouteMouseMoved = nil
             hover.onRouteMouseExited = nil
             hover.onMouseButtonChanged = nil
+            hover.imageManipulator = nil
         }
+        coordinator.imageManipulator.detach()
         coordinator.hoverInfoBinding = nil
         coordinator.removeTooltip()
     }
@@ -2076,6 +2140,11 @@ struct CourseEditMapView: NSViewRepresentable {
         map.onMouseButtonChanged = { [weak coordinator] isDown in
             coordinator?.handleMouseButton(isDown: isDown)
         }
+        coordinator.imageManipulator.attach(to: map)
+        coordinator.imageManipulator.shouldIgnore = { [weak coordinator] point in
+            coordinator?.leavesImageDragToMap(at: point) ?? false
+        }
+        map.imageManipulator = coordinator.imageManipulator
         map.delegate = context.coordinator
         map.showsCompass = true
         map.showsScale = true
@@ -2113,7 +2182,12 @@ struct CourseEditMapView: NSViewRepresentable {
             context.coordinator.appliedMapStyle = style
         }
         map.syncMapFileOverlay(tileSource)
-        map.syncImageLayers(imageLayers)
+        let manipulator = context.coordinator.imageManipulator
+        manipulator.onCommit = onImageLayerChange
+        map.syncImageLayers(imageLayers, live: manipulator.liveLayer, onPlace: onImageLayerChange)
+        manipulator.select(
+            onImageLayerChange == nil ? nil : imageLayers.first { $0.id == selectedImageLayerID }
+        )
         context.coordinator.draft = draft
         context.coordinator.hoverInfoBinding = $hoverInfo
         context.coordinator.onSelectCue = onSelectCue
@@ -2129,6 +2203,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onBladeSplit = onBladeSplit
         context.coordinator.syncTool(in: map, tool: editTool, cursor: toolCursor)
         context.coordinator.refresh()
+        context.coordinator.syncReferenceRoutes(referenceRoutes, in: map)
         context.coordinator.syncSectionOpacities(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
@@ -2165,6 +2240,8 @@ struct CourseEditMapView: NSViewRepresentable {
         /// `directionPolylines`와 같은 순서의 섹션 ID.
         private var directionSectionIDs: [UUID] = []
         weak var mapView: MKMapView?
+        let imageManipulator = CourseImageLayerManipulator()
+        private let referenceOverlays = ReferenceRouteOverlays()
         private var unpavedOverlay: CourseUnpavedMultiPolyline?
         /// 보이는 섹션마다 하나씩 얹는 진행 방향 화살표.
         private var directionPolylines: [RouteDirectionPolyline] = []
@@ -2237,6 +2314,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
             // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
+            // 참고 코스 경로도 함께 걷어 냈으므로 syncReferenceRoutes가 다시 얹게 한다.
+            referenceOverlays.forgetOverlays()
             unpavedOverlay = nil
             appliedUnpavedRuns = nil
             let routeAnns = map.annotations.compactMap { $0 as? RoutePointAnnotation }
@@ -2317,6 +2396,29 @@ struct CourseEditMapView: NSViewRepresentable {
                     fitMap(map: map)
                 }
             }
+        }
+
+        // MARK: 외부파일
+
+        /// 참고 코스 경로를 코스 선 위, 진행 방향 화살표 아래에 엇갈린 점선으로 그린다.
+        func syncReferenceRoutes(_ routes: [CourseReferenceRoute], in map: MKMapView) {
+            referenceOverlays.sync(
+                routes,
+                in: map,
+                above: map.overlays.filter { $0 is SegmentPolyline },
+                fitsAdded: true
+            )
+        }
+
+        /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 스페이스 화면 이동, 줌 드래그가 먼저다.
+        func leavesImageDragToMap(at point: CGPoint) -> Bool {
+            guard let map = mapView else { return false }
+            if toolState.isSpaceDown || toolState.tool == .zoom { return true }
+            return hitsRoutePoint(point, in: map)
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            imageManipulator.refreshHandles()
         }
 
         // MARK: 검색 결과 어노테이션
@@ -3189,9 +3291,22 @@ struct CourseEditMapView: NSViewRepresentable {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
             }
             if let direction = overlay as? RouteDirectionPolyline {
+                if let id = direction.referenceRouteID {
+                    let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: 3)
+                    renderer.opacity = referenceOverlays.color(for: id)?.alphaComponent ?? 1
+                    return renderer
+                }
                 let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: routeLineWidth)
                 renderer.opacity = directionOpacity(for: direction)
                 return renderer
+            }
+            if let reference = overlay as? ReferenceRoutePolyline {
+                let r = MKPolylineRenderer(polyline: reference)
+                r.strokeColor = reference.color
+                r.lineWidth = 3
+                r.lineJoin = .round
+                reference.applyDash(to: r)
+                return r
             }
             if let poly = overlay as? RangeSelectionPolyline {
                 let r = MKPolylineRenderer(polyline: poly)

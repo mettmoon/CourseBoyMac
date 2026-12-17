@@ -704,3 +704,35 @@ private struct CourseImageLayerRow: View {
         }
     }
 }
+
+/// 이미지 레이어를 지도에서 조절하는 동안 지도 위에 띄우는 안내. 보기·편집 지도가 함께 쓴다.
+struct CourseImageAdjustBanner: View {
+    var layer: CourseImageLayer
+    var onDone: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "photo")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("‘\(layer.name)’ 조절 중")
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                Text(layer.isVisible
+                     ? "안쪽을 끌면 이동 · 모서리는 크기 · 위 손잡이는 회전(shift: 15°)"
+                     : "숨긴 이미지입니다. 목록에서 보이게 하면 조절할 수 있습니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Button("완료", action: onDone)
+                .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .padding(.top, 8)
+        .frame(maxWidth: 460)
+    }
+}

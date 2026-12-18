@@ -999,9 +999,13 @@ private struct UndoRedoButtons: View {
     /// 실행 취소 스택이 바뀔 때마다 올려 버튼 상태를 다시 읽게 한다.
     @State private var revision = 0
 
+    /// `.NSUndoManagerCheckpoint`는 넣지 않는다. `canRedo`를 읽기만 해도 이 알림이 와서,
+    /// body가 `canRedo`를 읽고 → 알림 → `revision` 증가 → body 다시 그리기가 끝없이 돌며
+    /// 메인 스레드를 다 쓴다(창을 닫을 때까지 지도가 버벅인다).
+    /// 새 실행 취소는 이벤트 단위 묶음이 닫힐 때 `DidCloseUndoGroup`으로 알 수 있다.
     private static let changeNotifications: [Notification.Name] = [
         .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
-        .NSUndoManagerDidCloseUndoGroup, .NSUndoManagerCheckpoint,
+        .NSUndoManagerDidCloseUndoGroup,
     ]
 
     var body: some View {

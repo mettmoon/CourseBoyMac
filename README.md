@@ -1,4 +1,4 @@
-# CourseBoy
+# CourseBoyMac
 
 Strava 경로를 불러와 구간(segment) 정보를 CueSheet(`CoursePoint`)로 넣은 TCX 코스를 만드는 macOS 앱입니다.
 

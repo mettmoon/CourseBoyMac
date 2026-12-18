@@ -439,7 +439,7 @@ final class CourseRecord: ObservableObject, Identifiable {
         get {
             var offsetMeters = 0.0
             var result: [CourseCuePoint] = []
-            for section in visibleSections {
+            for section in courseSections {
                 result.append(contentsOf: section.cuePoints.map { cue in
                     var copy = cue
                     copy.distanceMeters += offsetMeters
@@ -455,9 +455,9 @@ final class CourseRecord: ObservableObject, Identifiable {
         }
     }
 
-    /// 가리지 않은 섹션. 총 거리·트랙·큐·내보내기는 이 섹션들만으로 만든다.
-    var visibleSections: [CourseSection] {
-        sections.filter { !$0.isHidden }
+    /// 코스에 넣은 섹션. 총 거리·트랙·큐·내보내기는 이 섹션들만으로 만든다.
+    var courseSections: [CourseSection] {
+        sections.filter(\.isCourse)
     }
 
     private func ensureLegacySection() {
@@ -468,7 +468,7 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     var sectionTracks: [CourseSectionTrack] {
         var offset = 0.0
-        return visibleSections.map { section in
+        return courseSections.map { section in
             let track = CourseSectionTrack(id: section.id, points: section.trackPoints, courseStartKm: offset)
             offset += section.distanceKm
             return track
@@ -477,9 +477,9 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     /// `sectionTracks`·`adjustedSectionTrackPoints`와 같은 순서의 섹션 색.
     /// 색이 아직 없는 섹션(편집한 적 없는 파일)은 코스 화면과 같은 규칙으로 팔레트에서 배정한다.
-    var visibleSectionColorHexes: [String?] {
+    var courseSectionColorHexes: [String?] {
         zip(sections, resolvedSectionColorHexes)
-            .filter { !$0.0.isHidden }
+            .filter { $0.0.isCourse }
             .map { Optional($0.1) }
     }
 
@@ -507,7 +507,7 @@ final class CourseRecord: ObservableObject, Identifiable {
     var allTrackPoints: [TrackPoint] {
         var result: [TrackPoint] = []
         var offset = 0.0
-        for section in visibleSections {
+        for section in courseSections {
             for point in section.trackPoints {
                 result.append(TrackPoint(
                     lat: point.lat,
@@ -524,16 +524,16 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     /// 총 거리 (km).
     var totalDistanceKm: Double {
-        visibleSections.reduce(0) { $0 + $1.distanceKm }
+        courseSections.reduce(0) { $0 + $1.distanceKm }
     }
 
     /// 획득고도 (m). 고도 데이터가 없으면 0.
     var totalElevationGainM: Double {
-        visibleSections.reduce(0) { $0 + $1.elevationGainM }
+        courseSections.reduce(0) { $0 + $1.elevationGainM }
     }
 
     var totalElevationLossM: Double {
-        visibleSections.reduce(0) { $0 + $1.elevationLossM }
+        courseSections.reduce(0) { $0 + $1.elevationLossM }
     }
 
     var segmentClipboardText: String {

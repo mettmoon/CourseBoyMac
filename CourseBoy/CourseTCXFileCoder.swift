@@ -47,7 +47,7 @@ enum CourseTCXFileCoder {
         try makeTCXData(
             title: course.title,
             tracks: adjustedTracks(course.sectionTracks),
-            trackNames: course.visibleSections.map(\.name),
+            trackNames: course.courseSections.map(\.name),
             cuePoints: course.cuePoints
         )
     }

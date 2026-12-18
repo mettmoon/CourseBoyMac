@@ -213,7 +213,7 @@ struct CourseShareSnapshot: Sendable {
     init(course: CourseRecord) {
         let trimmedTitle = course.title.trimmingCharacters(in: .whitespacesAndNewlines)
         title = trimmedTitle.isEmpty ? "Course" : trimmedTitle
-        let colorHexes = course.visibleSectionColorHexes
+        let colorHexes = course.courseSectionColorHexes
         let sections = course.adjustedSectionTrackPoints.enumerated().filter { !$0.element.isEmpty }
         sectionTrackPoints = sections.map(\.element)
         sectionColors = sections.map { index, _ in

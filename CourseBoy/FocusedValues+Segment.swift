@@ -7,6 +7,8 @@ extension FocusedValues {
     @Entry var courseFileCommandHandler: CourseFileCommandHandler? = nil
     @Entry var courseElevationCommandHandler: CourseElevationCommandHandler? = nil
     @Entry var courseSectionCommandHandler: CourseSectionCommandHandler? = nil
+    /// 코스 창의 편집 도구 상태. 도구 메뉴가 읽고 바꾼다.
+    @Entry var courseEditToolState: CourseEditToolState? = nil
     @Entry var createCourseAction: (() -> Void)? = nil
     @Entry var addRouteAction: (() -> Void)? = nil
 }

@@ -99,6 +99,7 @@ struct CourseBoyApp: App {
         .commands { CourseFileCommands() }
         .commands { RouteCommands() }
         .commands { CourseCommands() }
+        .commands { CourseEditToolCommands() }
         .commands { WelcomeWindowCommands() }
         .commands { QuitCommands() }
 

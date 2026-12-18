@@ -175,13 +175,40 @@ struct EditToolCursorHost: NSViewRepresentable {
 
 /// 편집 창이 키 창일 때 도구 단축키(S·B·Z·R)와 option·스페이스를 가로챈다.
 /// 텍스트를 입력하는 중이면 키를 그대로 흘려 보낸다.
+/// 창이 처음 열릴 때 AppKit이 첫 텍스트 칸(장소 검색)에 커서를 넣는 것을 걷어 내고,
+/// 텍스트 칸 밖을 누르면 입력을 끝내 단축키가 다시 듣게 한다.
 @MainActor
 final class CourseEditKeyMonitor {
     private var monitor: Any?
+    private var mouseMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private var becomeKeyObserver: NSObjectProtocol?
+    /// 창이 열리며 저절로 잡힌 입력 포커스를 이미 걷어 냈는지.
+    private var didClearInitialFocus = false
 
     func start(state: CourseEditToolState, window: @escaping () -> NSWindow?) {
         stop()
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated {
+                if let editWindow = window(), event.window === editWindow {
+                    Self.endTypingIfClickedOutsideText(event, in: editWindow)
+                }
+                return event
+            }
+        }
+        if !didClearInitialFocus {
+            if let editWindow = window() {
+                clearInitialFocus(in: editWindow)
+            }
+            becomeKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let editWindow = window(), note.object as? NSWindow === editWindow else { return }
+                    self.clearInitialFocus(in: editWindow)
+                }
+            }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
             MainActor.assumeIsolated {
                 let editWindow = window()
@@ -206,8 +233,45 @@ final class CourseEditKeyMonitor {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
+        removeBecomeKeyObserver()
+    }
+
+    private func removeBecomeKeyObserver() {
+        if let becomeKeyObserver { NotificationCenter.default.removeObserver(becomeKeyObserver) }
+        becomeKeyObserver = nil
+    }
+
+    /// 창이 열리며 AppKit이 첫 텍스트 칸에 넣은 커서를 한 번만 걷어 낸다.
+    /// 창이 키 창이 된 뒤에 포커스를 정하므로 다음 런루프에서 확인한다.
+    private func clearInitialFocus(in window: NSWindow) {
+        guard window.isKeyWindow else { return }
+        DispatchQueue.main.async { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                guard let self, let window, !self.didClearInitialFocus else { return }
+                self.didClearInitialFocus = true
+                self.removeBecomeKeyObserver()
+                if window.firstResponder is NSText {
+                    window.makeFirstResponder(nil)
+                }
+            }
+        }
+    }
+
+    /// 텍스트를 입력하는 중에 텍스트 칸이 아닌 곳(지도·그래프·목록)을 누르면 입력을 끝낸다.
+    private static func endTypingIfClickedOutsideText(_ event: NSEvent, in window: NSWindow) {
+        guard window.firstResponder is NSText,
+              let frameView = window.contentView?.superview else { return }
+        // 창의 맨 위 뷰는 superview가 없으니 hitTest 좌표가 창 좌표와 같다.
+        var view = frameView.hitTest(event.locationInWindow)
+        while let current = view {
+            if current is NSText || current is NSTextField { return }
+            view = current.superview
+        }
+        window.makeFirstResponder(nil)
     }
 
     private static func handle(_ event: NSEvent, state: CourseEditToolState, window: NSWindow?) -> NSEvent? {

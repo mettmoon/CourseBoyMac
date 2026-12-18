@@ -969,6 +969,8 @@ struct CourseEditorView: View {
                 .textFieldStyle(.plain)
                 .frame(width: 170)
                 .onSubmit { triggerSearch() }
+                // ESC로 입력을 끝내 도구 단축키가 다시 듣게 한다.
+                .onExitCommand { mapViewRef?.window?.makeFirstResponder(nil) }
             if isSearching {
                 ProgressView().controlSize(.small)
             } else if !searchResults.isEmpty {

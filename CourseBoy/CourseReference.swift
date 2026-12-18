@@ -500,8 +500,8 @@ extension CourseReferenceSectionView {
     }
 }
 
-/// '외부파일' 목록의 이미지 한 줄. 보임/숨김, 모양 팝오버(투명도·크기·회전), 지도에서 조절, 빼기.
-private struct CourseImageLayerRow: View {
+/// 레이어 목록의 이미지 한 줄. 보임/숨김, 모양 팝오버(투명도·크기·회전), 지도에서 조절, 빼기.
+struct CourseImageLayerRow: View {
     var layer: CourseImageLayer
     var isAdjusting: Bool
     /// 인자: 바뀐 레이어, 실행 취소 이름, 잇단 변경을 묶는 열쇠.

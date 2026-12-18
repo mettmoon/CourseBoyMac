@@ -1,7 +1,7 @@
 import Foundation
 import CourseBoyKit
 
-/// 코스 창의 편집 상태. 문서(`CourseRecord`)의 섹션·제목을 들고 편집하며,
+/// 코스 창의 편집 상태. 문서(`CourseRecord`)의 섹션·이미지 레이어·레이어 순서·제목을 들고 편집하며,
 /// 바꿀 때마다 곧바로 문서에 반영하고 문서의 실행 취소에 올린다(저장·취소 단계가 없다).
 /// 모든 변경은 snapshot 기반 undo/redo를 지원한다.
 @Observable
@@ -12,6 +12,33 @@ final class CourseEditorDraft {
     }
     var selectedSectionID: UUID
     var title: String
+
+    /// 지도에 깔아 보는 이미지들. 레이어 순서는 `layerIDs`가 정한다.
+    var imageLayers: [CourseImageLayer]
+
+    /// 레이어 순서(id). 섹션을 더하거나 지운 뒤에는 맞지 않을 수 있어, 읽을 때는 `layerIDs`를 쓴다.
+    private var layerOrder: [UUID]
+
+    /// 섹션과 이미지를 섞은 레이어 순서. 앞쪽일수록 지도에서 위에 그린다.
+    /// 섹션끼리의 순서는 `sections` 순서(주행 순서)와 같다.
+    var layerIDs: [UUID] {
+        CourseRecord.normalizedLayerOrder(
+            layerOrder,
+            sectionIDs: sections.map(\.id),
+            imageIDs: imageLayers.map(\.id)
+        )
+    }
+
+    /// 레이어 목록에 보여 줄 차례대로의 섹션·이미지.
+    var layers: [CourseLayer] {
+        let sectionsByID = Dictionary(uniqueKeysWithValues: sections.enumerated().map { ($1.id, ($0, $1)) })
+        let imagesByID = Dictionary(uniqueKeysWithValues: imageLayers.map { ($0.id, $0) })
+        return layerIDs.compactMap { id in
+            if let (index, section) = sectionsByID[id] { return .section(section, index: index) }
+            if let image = imagesByID[id] { return .image(image) }
+            return nil
+        }
+    }
 
     var selectedSectionIndex: Int {
         sections.firstIndex { $0.id == selectedSectionID } ?? 0
@@ -53,6 +80,12 @@ final class CourseEditorDraft {
         sections = initialSections
         selectedSectionID = initialSections[0].id
         title = course.title
+        imageLayers = course.imageLayers
+        layerOrder = CourseRecord.normalizedLayerOrder(
+            course.layerOrder,
+            sectionIDs: initialSections.map(\.id),
+            imageIDs: course.imageLayers.map(\.id)
+        )
     }
 
     /// allTrackPoints 캐시. trackSegments 의 identity(개수+각 구간 길이+첫/끝 좌표)로 무효화.
@@ -129,6 +162,10 @@ final class CourseEditorDraft {
     private func syncToCourse() {
         guard let course else { return }
         if course.sections != sections { course.sections = sections }
+        if course.imageLayers != imageLayers { course.imageLayers = imageLayers }
+        let ids = layerIDs
+        if layerOrder != ids { layerOrder = ids }
+        if course.layerOrder != ids { course.layerOrder = ids }
         if hasValidTitle, course.title != normalizedTitle { course.title = normalizedTitle }
     }
 
@@ -138,15 +175,22 @@ final class CourseEditorDraft {
         let title: String
         let sections: [CourseSection]
         let selectedSectionID: UUID
+        let imageLayers: [CourseImageLayer]
+        let layerOrder: [UUID]
     }
 
     private func takeSnapshot() -> Snapshot {
-        Snapshot(title: title, sections: sections, selectedSectionID: selectedSectionID)
+        Snapshot(
+            title: title, sections: sections, selectedSectionID: selectedSectionID,
+            imageLayers: imageLayers, layerOrder: layerIDs
+        )
     }
 
     private func restore(_ s: Snapshot) {
         title = s.title
         sections = s.sections
+        imageLayers = s.imageLayers
+        layerOrder = s.layerOrder
         selectedSectionID = sections.contains { $0.id == s.selectedSectionID }
             ? s.selectedSectionID
             : sections[0].id
@@ -445,8 +489,6 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 삭제")
     }
 
-    var canMergeSelectedWithNext: Bool { selectedSectionIndex + 1 < sections.count }
-
     var selectedSectionCourseStartKm: Double {
         courseStartKm(forSectionAt: selectedSectionIndex)
     }
@@ -500,13 +542,103 @@ final class CourseEditorDraft {
         selectedSectionCourseStartKm + distanceKm
     }
 
-    func mergeSelectedWithNext() {
-        guard canMergeSelectedWithNext else { return }
-        let old = takeSnapshot()
-        let index = selectedSectionIndex
-        var left = sections[index]
-        let right = sections[index + 1]
+    // MARK: - 레이어 목록
 
+    /// 이미지 레이어를 바꾸고 실행 취소에 올린다.
+    /// 새로 들어온 이미지는 지금 맨 위 이미지 바로 위에(이미지가 없으면 맨 아래에) 넣는다.
+    /// 슬라이더처럼 잇달아 오는 변경은 `coalescingKey`가 같으면 실행 취소 한 번으로 묶는다.
+    func setImageLayers(_ layers: [CourseImageLayer], actionName: String, coalescingKey: String? = nil) {
+        guard layers != imageLayers else { return }
+        let old = takeSnapshot()
+        var ids = layerIDs
+        let existing = Set(imageLayers.map(\.id))
+        let added = layers.map(\.id).filter { !existing.contains($0) }
+        if !added.isEmpty {
+            let insertAt = ids.firstIndex { existing.contains($0) } ?? ids.count
+            ids.insert(contentsOf: added, at: insertAt)
+        }
+        imageLayers = layers
+        layerOrder = ids
+        registerUndo(before: old, actionName: actionName, coalescingKey: coalescingKey)
+    }
+
+    /// 레이어 목록(`layerIDs`)에서 순서를 옮긴다. 섹션이 옮겨지면 주행 순서도 함께 바뀐다.
+    func moveLayers(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let current = layerIDs
+        var reordered = current
+        let moving = source.map { reordered[$0] }
+        let insertAt = destination - source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) { reordered.remove(at: index) }
+        reordered.insert(contentsOf: moving, at: min(max(insertAt, 0), reordered.count))
+        guard reordered != current else { return }
+
+        let old = takeSnapshot()
+        let rank = Dictionary(uniqueKeysWithValues: reordered.enumerated().map { ($1, $0) })
+        sections.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+        layerOrder = reordered
+        registerUndo(before: old, actionName: "레이어 순서 변경")
+    }
+
+    /// 고른 것이 둘 이상이고 모두 섹션일 때만 합칠 수 있다.
+    func canMergeSections(ids: Set<UUID>) -> Bool {
+        let sectionIDs = Set(sections.map(\.id))
+        return ids.count >= 2 && ids.isSubset(of: sectionIDs)
+    }
+
+    /// 고른 섹션들을 목록 순서대로 이어 하나로 만든다. 사이에 다른 레이어가 있어도 잇는다.
+    /// 결과는 맨 위 섹션 자리에 놓이고 이름·색·투명도도 그 섹션 것을 쓴다.
+    /// 하나라도 코스에 들어 있었으면 결과도 코스에 넣는다(가림도 풀린다). 경로가 빈 섹션은 건너뛴다.
+    func mergeSections(ids: Set<UUID>) {
+        guard canMergeSections(ids: ids) else { return }
+        let picked = sections.filter { ids.contains($0.id) }
+        guard var merged = picked.first else { return }
+        for next in picked.dropFirst() {
+            merged = Self.joined(merged, next)
+        }
+        if picked.contains(where: \.isCourse) { merged.isCourse = true }
+
+        let old = takeSnapshot()
+        let removed = Set(picked.dropFirst().map(\.id))
+        sections = sections.compactMap { section in
+            if section.id == merged.id { return merged }
+            return removed.contains(section.id) ? nil : section
+        }
+        selectedSectionID = merged.id
+        registerUndo(before: old, actionName: "섹션 합치기")
+    }
+
+    /// 고른 섹션과 이미지를 한꺼번에 지운다. 섹션이 모두 없어지면 빈 섹션 하나를 남긴다.
+    func deleteLayers(ids: Set<UUID>) {
+        let removesSections = sections.contains { ids.contains($0.id) }
+        let removesImages = imageLayers.contains { ids.contains($0.id) }
+        guard removesSections || removesImages else { return }
+
+        let old = takeSnapshot()
+        let selectedIndex = selectedSectionIndex
+        imageLayers.removeAll { ids.contains($0.id) }
+        if removesSections {
+            let remaining = sections.filter { !ids.contains($0.id) }
+            if remaining.isEmpty {
+                // 지운 맨 위 섹션의 이름·색을 이은 빈 섹션을 그 자리에 둔다.
+                let first = sections.first { ids.contains($0.id) } ?? sections[0]
+                let empty = CourseSection(id: first.id, name: first.name, colorHex: first.colorHex)
+                sections = [empty]
+                selectedSectionID = empty.id
+            } else {
+                sections = remaining
+                if ids.contains(selectedSectionID) {
+                    // 지운 선택 섹션 자리에 가장 가까운 남은 섹션을 고른다.
+                    selectedSectionID = remaining[min(selectedIndex, remaining.count - 1)].id
+                }
+            }
+        }
+        registerUndo(before: old, actionName: removesSections ? "레이어 삭제" : "이미지 삭제")
+    }
+
+    /// 두 섹션을 이어 하나로 만든다. 왼쪽 끝과 오른쪽 처음을 직선 구간으로 잇고, 오른쪽 큐의 거리를 그만큼 민다.
+    /// 경로가 빈 쪽은 그대로 건너뛴다. 이름·색 같은 속성은 왼쪽 것을 쓴다.
+    private static func joined(_ left: CourseSection, _ right: CourseSection) -> CourseSection {
+        var left = left
         if left.routePoints.isEmpty {
             left.routePoints = right.routePoints
             left.legs = right.legs
@@ -542,11 +674,7 @@ final class CourseEditorDraft {
             })
             left.cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         }
-
-        sections[index] = left
-        sections.remove(at: index + 1)
-        selectedSectionID = left.id
-        registerUndo(before: old, actionName: "섹션 합치기")
+        return left
     }
 
     /// 활성 섹션을 지정한 로컬 누적 거리에서 둘로 나눈다.
@@ -828,5 +956,21 @@ final class CourseEditorDraft {
             distance += segmentDistance
         }
         return nil
+    }
+}
+
+// MARK: - CourseLayer
+
+/// 레이어 목록의 한 줄. 섹션이거나 지도에 까는 이미지다.
+enum CourseLayer: Identifiable {
+    /// `index`는 `sections` 안의 위치(주행 순서).
+    case section(CourseSection, index: Int)
+    case image(CourseImageLayer)
+
+    var id: UUID {
+        switch self {
+        case .section(let section, _): section.id
+        case .image(let image): image.id
+        }
     }
 }

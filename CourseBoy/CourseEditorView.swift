@@ -202,7 +202,7 @@ struct CourseEditorView: View {
             CourseEditorCuesheetSidebar(
                 draft: draft,
                 referenceRoutes: $referenceRoutes,
-                imageLayers: course.imageLayers,
+                imageLayers: draft.imageLayers,
                 selectedImageLayerID: $selectedImageLayerID,
                 onImageLayersEdit: onImageLayersEdit,
                 fileURL: fileURL,
@@ -387,7 +387,7 @@ struct CourseEditorView: View {
 
     /// 지도에서 끌어 바꾼(또는 지도가 처음 자리를 잡아 준) 이미지 레이어를 문서에 반영한다.
     private func commitImageLayerFromMap(_ layer: CourseImageLayer) {
-        var layers = course.imageLayers
+        var layers = draft.imageLayers
         guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
         let actionName = layers[index].isPlaced ? "이미지 조절" : "이미지 배치"
         layers[index] = layer
@@ -462,7 +462,7 @@ struct CourseEditorView: View {
                         ),
                         unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         showsCues: showsCuesheet,
-                        imageLayers: course.imageLayers,
+                        imageLayers: draft.imageLayers,
                         selectedImageLayerID: selectedImageLayerID,
                         onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0) },
                         referenceRoutes: referenceRoutes,
@@ -497,7 +497,7 @@ struct CourseEditorView: View {
                 }
                 .overlay(alignment: .top) {
                     if let id = selectedImageLayerID,
-                       let layer = course.imageLayers.first(where: { $0.id == id }) {
+                       let layer = draft.imageLayers.first(where: { $0.id == id }) {
                         CourseImageAdjustBanner(layer: layer) { selectedImageLayerID = nil }
                     }
                 }
@@ -1333,12 +1333,13 @@ private struct CourseEditorCuesheetSidebar: View {
                     .help("섹션 투명도를 기본값으로 되돌리기")
                 }
                 Menu {
+                    // 여러 섹션을 고를 수 있게 되기 전까지는 늘 꺼져 있다(레이어 목록에서 여러 개 선택).
                     Button {
-                        draft.mergeSelectedWithNext()
+                        draft.mergeSections(ids: [draft.selectedSectionID])
                     } label: {
-                        Label("다음 섹션과 합치기", systemImage: "arrow.triangle.merge")
+                        Label("섹션 합치기", systemImage: "arrow.triangle.merge")
                     }
-                    .disabled(!draft.canMergeSelectedWithNext)
+                    .disabled(!draft.canMergeSections(ids: [draft.selectedSectionID]))
 
                     Button {
                         draft.duplicateSection(draft.selectedSectionID)
@@ -1576,14 +1577,6 @@ private struct CourseEditorCuesheetSidebar: View {
         }
 
         Divider()
-
-        Button {
-            draft.selectSection(section.id)
-            draft.mergeSelectedWithNext()
-        } label: {
-            Label("다음 섹션과 합치기", systemImage: "arrow.triangle.merge")
-        }
-        .disabled(index + 1 >= draft.sections.count)
 
         Button(role: .destructive) {
             draft.selectSection(section.id)

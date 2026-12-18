@@ -83,40 +83,6 @@ final class CourseDocument: ReferenceFileDocument, @unchecked Sendable {
         FileWrapper(regularFileWithContents: snapshot)
     }
 
-    // MARK: - 이미지 레이어
-
-    private var lastImageLayerUndoKey: String?
-    private var lastImageLayerUndoTime = Date.distantPast
-
-    /// 이미지 레이어를 바꾸고 실행 취소에 올린다(문서도 변경된 것으로 표시된다).
-    /// 슬라이더처럼 잇달아 오는 변경은 `coalescingKey`가 같으면 실행 취소 한 번으로 묶는다.
-    func setImageLayers(
-        _ layers: [CourseImageLayer],
-        undoManager: UndoManager?,
-        actionName: String,
-        coalescingKey: String? = nil
-    ) {
-        let old = course.imageLayers
-        guard old != layers else { return }
-        course.imageLayers = layers
-        guard let undoManager else { return }
-
-        let now = Date()
-        let isReplaying = undoManager.isUndoing || undoManager.isRedoing
-        if !isReplaying, let coalescingKey, coalescingKey == lastImageLayerUndoKey,
-           now.timeIntervalSince(lastImageLayerUndoTime) < 1 {
-            // 앞서 올린 실행 취소가 이미 처음 상태를 들고 있다.
-            lastImageLayerUndoTime = now
-            return
-        }
-        lastImageLayerUndoKey = isReplaying ? nil : coalescingKey
-        lastImageLayerUndoTime = now
-        undoManager.registerUndo(withTarget: self) { document in
-            document.setImageLayers(old, undoManager: undoManager, actionName: actionName)
-        }
-        undoManager.setActionName(actionName)
-    }
-
     private func observeCourse() {
         courseCancellable = course.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

@@ -53,6 +53,14 @@ enum CoursePlanFileCoder {
             course.sections = [CourseSection(routePoints: routePoints, legs: legs, cuePoints: cuePoints)]
         }
         course.imageLayers = parseImageLayers(firstChild(of: root, named: "ImageLayers"))
+        // 레이어 순서는 선택 요소다. 없으면(예전 파일) 이미지를 모든 섹션 밑에 깐다.
+        let storedOrder = children(of: firstChild(of: root, named: "LayerOrder"), named: "Layer")
+            .compactMap { uuidAttribute(of: $0, named: "ref") }
+        course.layerOrder = CourseRecord.normalizedLayerOrder(
+            storedOrder,
+            sectionIDs: course.sections.map(\.id),
+            imageIDs: course.imageLayers.map(\.id)
+        )
 
         return course
     }
@@ -104,6 +112,9 @@ enum CoursePlanFileCoder {
             }
             if section.isHidden {
                 sectionElement.addAttribute(attribute("hidden", "true"))
+            }
+            if !section.isCourse {
+                sectionElement.addAttribute(attribute("course", "false"))
             }
             if section.opacity < 1 {
                 sectionElement.addAttribute(attribute("opacity", decimal(section.opacity, places: 3)))
@@ -169,6 +180,15 @@ enum CoursePlanFileCoder {
                 imageLayers.addChild(element)
             }
             root.addChild(imageLayers)
+
+            // 섹션과 이미지가 섞인 순서. 이미지가 없으면 섹션 순서만으로 충분해 쓰지 않는다.
+            let layerOrder = XMLElement(name: "LayerOrder")
+            for id in course.orderedLayerIDs {
+                let element = XMLElement(name: "Layer")
+                element.addAttribute(attribute("ref", id.uuidString))
+                layerOrder.addChild(element)
+            }
+            root.addChild(layerOrder)
         }
 
         let doc = XMLDocument(rootElement: root)
@@ -186,6 +206,10 @@ enum CoursePlanFileCoder {
                 trackPoints: parseTrackPoints(leg)
             )
         }
+        let isHidden = element.attribute(forName: "hidden")?.stringValue == "true"
+        // `course`가 없으면(예전 파일) 가린 섹션은 코스에서도 빠졌으므로 가림 여부로 정한다.
+        // 가린 섹션은 코스에 넣을 수 없어 `course="true"`여도 끈다(CourseSection.init이 맞춘다).
+        let isCourse = element.attribute(forName: "course")?.stringValue.map { $0 != "false" } ?? !isHidden
         return CourseSection(
             id: uuidAttribute(of: element, named: "id") ?? UUID(),
             routePoints: routePoints,
@@ -193,7 +217,8 @@ enum CoursePlanFileCoder {
             cuePoints: parseCuePoints(firstChild(of: element, named: "CuePoints")),
             name: nonEmpty(element.attribute(forName: "name")?.stringValue) ?? "",
             colorHex: nonEmpty(element.attribute(forName: "color")?.stringValue),
-            isHidden: element.attribute(forName: "hidden")?.stringValue == "true",
+            isHidden: isHidden,
+            isCourse: isCourse,
             opacity: doubleAttribute(of: element, named: "opacity") ?? 1
         )
     }

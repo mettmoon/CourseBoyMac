@@ -175,8 +175,15 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     var name: String = ""
     /// 맵에 그릴 색(`SectionPalette`의 hex). nil이면 편집을 시작할 때 자동으로 배정한다.
     var colorHex: String?
-    /// 가린 섹션은 맵·고도 차트·총 거리·내보내기에서 빠진다. CSB에는 그대로 저장한다.
-    var isHidden: Bool = false
+    /// 가린 섹션은 맵에 그리지 않는다. 가리면 코스에서도 빠진다(`isCourse`는 꺼진다). CSB에는 그대로 저장한다.
+    var isHidden: Bool = false {
+        didSet { if isHidden { isCourse = false } }
+    }
+    /// 코스에 넣는 섹션인지. 켜진 섹션만 고도 차트·총 거리·큐시트·내보내기에 들어간다.
+    /// 가린 섹션은 켤 수 없다(켜면 함께 보이게 한다). CSB에는 꺼졌을 때만 `course="false"`로 저장한다.
+    var isCourse: Bool = true {
+        didSet { if isCourse { isHidden = false } }
+    }
     /// 맵에 그릴 선의 불투명도(`opacityRange`). CSB에 저장한다.
     var opacity: Double = 1
 
@@ -190,6 +197,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         name: String = "",
         colorHex: String? = nil,
         isHidden: Bool = false,
+        isCourse: Bool = true,
         opacity: Double = 1
     ) {
         self.id = id
@@ -199,6 +207,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         self.name = name
         self.colorHex = colorHex
         self.isHidden = isHidden
+        self.isCourse = isCourse && !isHidden
         self.opacity = Self.clampedOpacity(opacity)
     }
 
@@ -208,7 +217,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, routePoints, legs, cuePoints, name, colorHex, isHidden, opacity
+        case id, routePoints, legs, cuePoints, name, colorHex, isHidden, isCourse, opacity
     }
 
     init(from decoder: Decoder) throws {
@@ -220,6 +229,9 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
         isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        // 예전 데이터에는 값이 없다. 그때 가린 섹션은 코스에서도 빠졌으므로 가림 여부로 정한다.
+        let isCourse = try container.decodeIfPresent(Bool.self, forKey: .isCourse) ?? !isHidden
+        self.isCourse = isCourse && !isHidden
         opacity = Self.clampedOpacity(try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 1)
     }
 
@@ -351,6 +363,50 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     /// 지도 밑에 깔아 보는 외부 이미지들. 앞쪽일수록 위에 그린다. CSB에는 파일 경로와 배치만 저장한다.
     @Published var imageLayers: [CourseImageLayer] = []
+
+    /// 섹션과 이미지를 섞은 레이어 목록의 순서(id). 앞쪽일수록 지도에서 위에 그린다.
+    /// 섹션끼리의 순서는 언제나 `sections` 순서(주행 순서)와 같다. 읽을 때는 `orderedLayerIDs`를 쓴다.
+    @Published var layerOrder: [UUID] = []
+
+    /// `layerOrder`를 지금의 섹션·이미지에 맞춰 정리한 순서.
+    var orderedLayerIDs: [UUID] {
+        Self.normalizedLayerOrder(
+            layerOrder,
+            sectionIDs: sections.map(\.id),
+            imageIDs: imageLayers.map(\.id)
+        )
+    }
+
+    /// 레이어 순서를 섹션·이미지 목록에 맞춘다.
+    /// - 없는 id와 겹친 id는 뺀다.
+    /// - 섹션 자리는 그대로 두고 그 자리에 `sectionIDs`를 차례로 채운다. 섹션끼리의 순서는 `sectionIDs`가 정한다.
+    /// - 순서에 없던 섹션은 마지막 섹션 자리 바로 뒤에, 순서에 없던 이미지는 맨 뒤(지도에서 맨 아래)에 붙인다.
+    ///   순서가 비어 있으면(예전 파일) 섹션 다음에 이미지가 오므로 이미지가 모든 섹션 밑에 깔린다.
+    static func normalizedLayerOrder(_ order: [UUID], sectionIDs: [UUID], imageIDs: [UUID]) -> [UUID] {
+        let sectionSet = Set(sectionIDs)
+        let imageSet = Set(imageIDs)
+        var seen: Set<UUID> = []
+        var slots: [UUID] = order.filter { id in
+            (sectionSet.contains(id) || imageSet.contains(id)) && seen.insert(id).inserted
+        }
+
+        let sectionSlotCount = slots.filter { sectionSet.contains($0) }.count
+        if sectionSlotCount < sectionIDs.count {
+            let insertAt = (slots.lastIndex { sectionSet.contains($0) }).map { $0 + 1 } ?? 0
+            // 자리 표시로만 쓰므로 어떤 섹션 id든 상관없다. 아래에서 차례로 바꿔 채운다.
+            let placeholders = Array(repeating: sectionIDs[0], count: sectionIDs.count - sectionSlotCount)
+            slots.insert(contentsOf: placeholders, at: insertAt)
+        }
+
+        var nextSection = sectionIDs.makeIterator()
+        for index in slots.indices where sectionSet.contains(slots[index]) {
+            if let id = nextSection.next() { slots[index] = id }
+        }
+
+        let placedImages = Set(slots.filter { imageSet.contains($0) })
+        slots.append(contentsOf: imageIDs.filter { !placedImages.contains($0) })
+        return slots
+    }
 
     init(title: String, sourceRouteID: String? = nil, sourceFilePath: String? = nil) {
         self.title = title

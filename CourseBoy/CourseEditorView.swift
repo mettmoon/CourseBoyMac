@@ -2741,7 +2741,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     if routeColorMode == .grade {
                         // 구간(leg)마다 경사도 구간을 나눠 그 경사 색으로 긋는다. 직선 구간의 점선은 그대로다.
                         let points = leg.trackPoints.map {
-                            TrackPoint(lat: $0.lat, lon: $0.lon, ele: $0.ele, time: $0.time, cumKm: $0.cumKm)
+                            TrackPoint(lat: $0.lat, lon: $0.lon, ele: $0.ele, time: nil, cumKm: $0.cumKm)
                         }
                         for run in RouteGradeColoring.runs(for: points) {
                             let runCoords = Array(coords[run.startIndex...run.endIndex])

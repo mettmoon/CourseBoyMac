@@ -27,7 +27,7 @@ final class CourseShareViewModel: ObservableObject {
         if !snapshot.hasElevation {
             options.outputMode = .mapOnly
         }
-        // 보기 화면에서 고른 경로 색과 노면 표시로 시작한다. 여기서 바꿔도 보기 화면 설정은 그대로 둔다.
+        // 코스 화면에서 고른 경로 색과 노면 표시로 시작한다. 여기서 바꿔도 코스 화면 설정은 그대로 둔다.
         options.routeColorMode = RouteColorMode.stored
         options.showsMapSurface = RouteColorMode.storedShowsSurface
         self.options = options

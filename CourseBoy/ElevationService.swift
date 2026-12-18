@@ -272,7 +272,7 @@ actor ElevationService {
     }
 }
 
-/// 편집 화면 고도 그래프 위에 띄우는 고도 채우기 상태.
+/// 코스 화면 고도 그래프 위에 띄우는 고도 채우기 상태.
 enum ElevationFillStatus: Equatable {
     case loading
     /// 조회 한도 등으로 실패해 잠시 뒤 다시 시도한다.

@@ -177,6 +177,10 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     var colorHex: String?
     /// 가린 섹션은 맵·고도 차트·총 거리·내보내기에서 빠진다. CSB에는 그대로 저장한다.
     var isHidden: Bool = false
+    /// 맵에 그릴 선의 불투명도(`opacityRange`). CSB에 저장한다.
+    var opacity: Double = 1
+
+    static let opacityRange: ClosedRange<Double> = 0.1 ... 1
 
     init(
         id: UUID = UUID(),
@@ -185,7 +189,8 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         cuePoints: [CourseCuePoint] = [],
         name: String = "",
         colorHex: String? = nil,
-        isHidden: Bool = false
+        isHidden: Bool = false,
+        opacity: Double = 1
     ) {
         self.id = id
         self.routePoints = routePoints
@@ -194,10 +199,16 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         self.name = name
         self.colorHex = colorHex
         self.isHidden = isHidden
+        self.opacity = Self.clampedOpacity(opacity)
+    }
+
+    static func clampedOpacity(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, routePoints, legs, cuePoints, name, colorHex, isHidden
+        case id, routePoints, legs, cuePoints, name, colorHex, isHidden, opacity
     }
 
     init(from decoder: Decoder) throws {
@@ -209,6 +220,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
         isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        opacity = Self.clampedOpacity(try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 1)
     }
 
     /// 화면에 보이는 이름. `index`는 코스 안에서의 0-기반 위치.
@@ -387,25 +399,9 @@ final class CourseRecord: ObservableObject, Identifiable {
         }
     }
 
-    /// 보기 화면에서 잠깐 바꾼 가림 상태(섹션 ID → 가림 여부). 파일에 저장하지 않으며,
-    /// 편집 내용을 커밋하면 비운다. 값이 없는 섹션은 저장된 `isHidden`을 따른다.
-    @Published var temporaryHiddenOverrides: [UUID: Bool] = [:]
-
-    /// 임시 가림까지 반영한 가림 여부.
-    func isEffectivelyHidden(_ section: CourseSection) -> Bool {
-        temporaryHiddenOverrides[section.id] ?? section.isHidden
-    }
-
-    /// 보기 화면용 가림 전환. 저장된 상태와 같아지면 임시 값은 지운다.
-    func toggleTemporaryHidden(_ id: UUID) {
-        guard let section = sections.first(where: { $0.id == id }) else { return }
-        let newValue = !isEffectivelyHidden(section)
-        temporaryHiddenOverrides[id] = newValue == section.isHidden ? nil : newValue
-    }
-
-    /// 가리지 않은 섹션(임시 가림 포함). 총 거리·트랙·큐·내보내기는 이 섹션들만으로 만든다.
+    /// 가리지 않은 섹션. 총 거리·트랙·큐·내보내기는 이 섹션들만으로 만든다.
     var visibleSections: [CourseSection] {
-        sections.filter { !isEffectivelyHidden($0) }
+        sections.filter { !$0.isHidden }
     }
 
     private func ensureLegacySection() {
@@ -424,10 +420,10 @@ final class CourseRecord: ObservableObject, Identifiable {
     }
 
     /// `sectionTracks`·`adjustedSectionTrackPoints`와 같은 순서의 섹션 색.
-    /// 색이 아직 없는 섹션(편집한 적 없는 파일)은 편집 화면과 같은 규칙으로 팔레트에서 배정한다.
+    /// 색이 아직 없는 섹션(편집한 적 없는 파일)은 코스 화면과 같은 규칙으로 팔레트에서 배정한다.
     var visibleSectionColorHexes: [String?] {
         zip(sections, resolvedSectionColorHexes)
-            .filter { !isEffectivelyHidden($0.0) }
+            .filter { !$0.0.isHidden }
             .map { Optional($0.1) }
     }
 

@@ -2,9 +2,9 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// 편집 화면 지도·고도 그래프에서 클릭이 하는 일을 정하는 도구. 한 번에 하나만 고른다.
+/// 코스 화면 지도·고도 그래프에서 클릭이 하는 일을 정하는 도구. 한 번에 하나만 고른다.
 enum CourseEditTool: String, CaseIterable, Identifiable {
-    /// 경로 위 클릭은 지점 고정, 빈 곳 클릭은 선택 해제만 한다.
+    /// 경로 위 클릭은 섹션 고르기와 지점 고정, 빈 곳 클릭은 선택 해제만 한다.
     case selection
     /// 경로를 클릭하면 그 자리에서 섹션을 나눈다.
     case blade
@@ -45,7 +45,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
     /// 버튼에 마우스를 올리면 뜨는 힌트. 단축키는 화면에 따로 적지 않고 여기에만 둔다.
     var helpText: String {
         let detail = switch self {
-        case .selection: "경로를 클릭해 섹션을 고른다"
+        case .selection: "경로를 클릭해 섹션을 고르고 지점을 고정한다"
         case .blade: "지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
         case .zoom: "클릭·오른쪽 드래그로 확대, option을 누르면 축소"
         case .route: "지도를 클릭한 자리까지 경로를 잇는다"

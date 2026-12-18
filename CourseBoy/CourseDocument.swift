@@ -45,6 +45,10 @@ final class CourseDocument: ReferenceFileDocument, @unchecked Sendable {
 
     private var courseCancellable: AnyCancellable?
 
+    /// 이 문서의 편집 상태. 섹션·제목을 바꾸면 곧바로 `course`에 반영하고 문서의 실행 취소에 올린다.
+    /// 문서와 수명이 같아야 실행 취소 기록이 창을 다시 그려도 끊기지 않는다.
+    private(set) lazy var editor = CourseEditorDraft(from: course)
+
     init(course: CourseRecord = CourseRecord(title: "새 코스")) {
         self.course = course
         observeCourse()

@@ -374,7 +374,7 @@ final class CourseImageLayerManipulator {
     let handlesView = CourseImageHandlesView()
     var onCommit: ((CourseImageLayer) -> Void)?
     /// true를 돌려주면 그 자리(지도 뷰 좌표)에서 누른 것은 이미지 조작으로 받지 않고 지도에 넘긴다.
-    /// 편집 화면에서 RoutePoint 끌기·화면 이동·줌 드래그와 겹치지 않게 하는 데 쓴다.
+    /// 코스 화면에서 RoutePoint 끌기·화면 이동·줌 드래그와 겹치지 않게 하는 데 쓴다.
     var shouldIgnore: ((CGPoint) -> Bool)?
 
     /// 지금 고른 레이어. 끄는 동안에는 끌고 있는 자리다.

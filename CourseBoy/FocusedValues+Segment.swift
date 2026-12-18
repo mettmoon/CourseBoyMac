@@ -22,10 +22,9 @@ struct RouteCommandHandler {
 }
 
 struct CourseCommandHandler {
-    var edit: () -> Void
-    var share: (() -> Void)? = nil
+    var share: () -> Void
     var copySegmentInfo: () -> Void
-    var canShare: Bool = false
+    var canShare: Bool
     var canCopySegmentInfo: Bool
 }
 
@@ -36,14 +35,14 @@ struct CourseFileCommandHandler {
     var canExport: Bool
 }
 
-/// 편집기가 넣는 '고도 새로고침' 동작. 편집 중이 아니면 nil이라 메뉴가 꺼진다.
+/// 코스 창이 넣는 '고도 새로고침' 동작. 코스 전체의 고도를 다시 받는다.
 struct CourseElevationCommandHandler {
     var refresh: (ElevationSource) -> Void
     /// 경로가 있고 새로고침 중이 아닐 때만 켠다.
     var canRefresh: Bool
 }
 
-/// 코스 창이 넣는 섹션 메뉴 동작. 편집 화면에서는 코스에 저장되고, 보기 화면에서는 그 창에서만 바뀐다.
+/// 코스 창이 넣는 섹션 메뉴 동작. 코스에 저장된다.
 struct CourseSectionCommandHandler {
     /// 모든 섹션의 선 색을 한 가지("#RRGGBB")로 맞춘다.
     var setAllColors: (String) -> Void

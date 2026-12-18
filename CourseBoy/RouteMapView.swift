@@ -766,7 +766,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             var polylines: [MKPolyline] = []
             var directionPolylines: [RouteDirectionPolyline] = []
             var fitRect = MKMapRect.null
-            // 섹션 순서대로 추가하므로 뒤쪽 섹션일수록 위에 그려진다(편집 화면과 같은 z-순서).
+            // 섹션 순서대로 추가하므로 뒤쪽 섹션일수록 위에 그려진다(코스 화면과 같은 z-순서).
             for (index, points) in drawableTracks.enumerated() {
                 let coords = points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                 let direction = RouteDirectionPolyline.make(coords)

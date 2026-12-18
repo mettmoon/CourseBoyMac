@@ -39,7 +39,7 @@ struct ElevationChartView: View {
     var sectionBands: [ElevationSectionBand] = []
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
     var onTapDistance: ((Double) -> Void)? = nil
-    /// 편집 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
+    /// 코스 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
     var toolState: CourseEditToolState? = nil
 
     @State private var scale: CGFloat = 1.0

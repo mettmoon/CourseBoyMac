@@ -239,8 +239,8 @@ extension MKMapView {
         overlays.compactMap { $0 as? CourseImageOverlay }
     }
 
-    /// 이미지 레이어를 기본 지도(와 사용자 지도 파일) 위, 코스 선 아래에 깐다.
-    /// 목록 위쪽 레이어가 위에 온다. `live`는 지도에서 끌고 있는 레이어로, 끄는 동안의 자리를 그대로 둔다.
+    /// 이미지 레이어를 기본 지도(와 사용자 지도 파일) 바로 위에 깐다.
+    /// 목록 위쪽 레이어가 위에 온다. 코스 화면은 그린 뒤 섹션 선과 섞어 다시 쌓는다(`arrangeLayers`). `live`는 지도에서 끌고 있는 레이어로, 끄는 동안의 자리를 그대로 둔다.
     /// 아직 자리를 잡지 않은 레이어는 `onPlace`가 있으면 보이는 화면에 맞춰 놓고 알린다.
     func syncImageLayers(
         _ layers: [CourseImageLayer],
@@ -263,9 +263,10 @@ extension MKMapView {
 
         let current = imageLayerOverlays
         let sameSet = current.count == drawable.count
-            && zip(current, drawable).allSatisfy { $0.layer.id == $1.layer.id && $0.image === $1.image }
+            // 지도의 오버레이는 아래에서 위 순서라 목록(위에서 아래)과 거꾸로다.
+            && zip(current, drawable.reversed()).allSatisfy { $0.layer.id == $1.layer.id && $0.image === $1.image }
         if sameSet {
-            for (overlay, item) in zip(current, drawable) where overlay.layer != item.layer {
+            for (overlay, item) in zip(current, drawable.reversed()) where overlay.layer != item.layer {
                 let old = overlay.layer
                 overlay.layer = item.layer
                 guard let renderer = renderer(for: overlay) else { continue }

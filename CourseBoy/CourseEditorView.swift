@@ -2466,6 +2466,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.syncReferenceRoutes(referenceRoutes, in: map)
         context.coordinator.syncSectionOpacities(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
+        context.coordinator.arrangeLayers(in: map)
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
         context.coordinator.syncFocusedCue(in: map, focusedID: selectedCueID)
         context.coordinator.syncRangeSelection(in: map, selection: rangeSelection)
@@ -2563,7 +2564,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     let hasEle = first?.ele != nil && last?.ele != nil
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
-                return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(legs)"
+                return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(section.isCourse):\(legs)"
             }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
             let cueSig = !showsCues ? "hidden" : draft.allCourseCuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
@@ -2590,14 +2591,26 @@ struct CourseEditMapView: NSViewRepresentable {
                     map.addAnnotation(RoutePointAnnotation(routePoint: rp, index: i))
                 }
             }
-            // z-index는 레이어 순서의 오름차순이다. 나중에 추가한 오버레이가 위에 그려지므로
-            // 리스트 순서대로 추가하면 아래쪽(뒤) 섹션이 맵에서 위에 온다.
+            // 위아래 순서는 그린 뒤 `arrangeLayers`가 레이어 목록 순서대로 맞춘다.
+            // 코스에서 뺀 섹션은 엇갈린 점선으로 그린다. 여럿이 겹치면 칸을 나눠 색이 번갈아 보인다.
+            let referenceSectionIDs = draft.sections.filter { !$0.isHidden && !$0.isCourse }.map(\.id)
             for section in draft.sections where !section.isHidden {
                 let color = SectionPalette.nsColor(section.colorHex)
+                let dashSlot = referenceSectionIDs.firstIndex(of: section.id)
                 for leg in section.legs {
                     guard leg.trackPoints.count >= 2 else { continue }
                     let coords = leg.trackPoints.map {
                         CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)
+                    }
+                    if let dashSlot {
+                        let polyline = SegmentPolyline(coordinates: coords, count: coords.count)
+                        polyline.kind = leg.kind
+                        polyline.color = color
+                        polyline.sectionID = section.id
+                        polyline.dashSlot = dashSlot
+                        polyline.dashSlotCount = referenceSectionIDs.count
+                        map.addOverlay(polyline, level: .aboveRoads)
+                        continue
                     }
                     if routeColorMode == .grade {
                         // 구간(leg)마다 경사도 구간을 나눠 그 경사 색으로 긋는다. 직선 구간의 점선은 그대로다.
@@ -2621,10 +2634,11 @@ struct CourseEditMapView: NSViewRepresentable {
                     map.addOverlay(polyline, level: .aboveRoads)
                 }
             }
-            // 진행 방향 화살표. 섹션마다 구간(leg)을 이어 한 줄로 만들어, 모든 색 선 위에 그린다.
+            // 진행 방향 화살표. 섹션마다 구간(leg)을 이어 한 줄로 만들어 그 섹션 선 바로 위에 둔다.
+            // 코스에서 뺀 섹션에는 긋지 않는다.
             directionPolylines = []
             directionSectionIDs = []
-            for section in draft.sections where !section.isHidden {
+            for section in draft.sections where !section.isHidden && section.isCourse {
                 let coords = section.legs.flatMap { leg in
                     leg.trackPoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                 }
@@ -2674,6 +2688,45 @@ struct CourseEditMapView: NSViewRepresentable {
         }
 
         /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 스페이스 화면 이동, 줌 드래그가 먼저다.
+        // MARK: 레이어 순서
+
+        /// 이미지와 섹션 선(그 섹션의 진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
+        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 비포장·참고 코스·구간 선택 같은 표시는 그 위에 남는다.
+        /// 이미 순서가 맞으면 아무것도 하지 않는다.
+        func arrangeLayers(in map: MKMapView) {
+            let level = map.overlays(in: .aboveRoads)
+            var images: [UUID: MKOverlay] = [:]
+            var lines: [UUID: [MKOverlay]] = [:]
+            for overlay in level {
+                if let image = overlay as? CourseImageOverlay {
+                    images[image.layer.id] = image
+                } else if let line = overlay as? SegmentPolyline, let id = line.sectionID {
+                    lines[id, default: []].append(line)
+                }
+            }
+            for direction in directionPolylines where directionSectionIDs.indices.contains(direction.sectionIndex) {
+                lines[directionSectionIDs[direction.sectionIndex], default: []].append(direction)
+            }
+
+            var desired: [MKOverlay] = []
+            for id in draft.layerIDs.reversed() {
+                if let image = images[id] { desired.append(image) }
+                desired.append(contentsOf: lines[id] ?? [])
+            }
+            let managed = level.filter { overlay in
+                if overlay is CourseImageOverlay || overlay is SegmentPolyline { return true }
+                if let direction = overlay as? RouteDirectionPolyline { return direction.referenceRouteID == nil }
+                return false
+            }
+            guard !managed.elementsEqual(desired, by: { $0 === $1 }) else { return }
+
+            map.removeOverlays(desired)
+            let base = map.overlays(in: .aboveRoads).filter { $0 is GarminTileOverlay }.count
+            for (offset, overlay) in desired.enumerated() {
+                map.insertOverlay(overlay, at: base + offset, level: .aboveRoads)
+            }
+        }
+
         func leavesImageDragToMap(at point: CGPoint) -> Bool {
             guard let map = mapView else { return false }
             if toolState.isSpaceDown || toolState.tool == .zoom { return true }
@@ -2707,10 +2760,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 trackPoints: draft.allCourseTrackPoints,
                 breakAfter: breaks
             ) else { return }
-            // 코스 선보다 위, 방향 화살표와 구간 선택 선보다 아래에 둔다.
-            if let direction = directionPolylines.first {
-                map.insertOverlay(overlay, below: direction)
-            } else if let range = rangePolyline {
+            // 레이어(이미지·섹션 선·화살표)보다 위, 구간 선택 선보다 아래에 둔다.
+            if let range = rangePolyline {
                 map.insertOverlay(overlay, below: range)
             } else {
                 map.addOverlay(overlay, level: .aboveRoads)
@@ -3637,6 +3688,15 @@ struct CourseEditMapView: NSViewRepresentable {
                     r.lineDashPattern = [7, 5]
                 }
                 r.lineCap = .round; r.lineJoin = .round
+                if let slot = poly.dashSlot {
+                    // 코스에서 뺀 섹션: 가는 엇갈린 점선(예전 참고 코스와 같은 모양).
+                    let dash = ReferenceRoutePolyline.dashLength
+                    let period = dash * CGFloat(poly.dashSlotCount + 1)
+                    r.lineWidth = 3
+                    r.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(period - dash))]
+                    r.lineDashPhase = period - dash * CGFloat(slot)
+                    r.lineCap = .butt
+                }
                 return r
             }
             return MKOverlayRenderer(overlay: overlay)
@@ -3766,8 +3826,12 @@ final class CuePointAnnotation: MKPointAnnotation {
 final class SegmentPolyline: MKPolyline {
     var kind: CourseLeg.Kind = .routed
     var color: NSColor = SectionPalette.nsColor(nil)
-    /// 이 선이 속한 섹션. 섹션별 투명도를 찾는 데 쓴다.
+    /// 이 선이 속한 섹션. 섹션별 투명도와 레이어 순서를 찾는 데 쓴다.
     var sectionID: UUID?
+    /// 코스에서 뺀 섹션이면 엇갈린 점선에서 차지하는 칸. nil이면 코스 선이다.
+    var dashSlot: Int?
+    /// 함께 보이는, 코스에서 뺀 섹션 수.
+    var dashSlotCount = 1
 }
 
 extension SectionPalette {

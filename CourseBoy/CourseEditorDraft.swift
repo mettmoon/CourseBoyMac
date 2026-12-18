@@ -575,6 +575,8 @@ final class CourseEditorDraft {
         let old = takeSnapshot()
         let rank = Dictionary(uniqueKeysWithValues: reordered.enumerated().map { ($1, $0) })
         sections.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+        // 이미지 배열도 레이어 순서에 맞춰 둔다. 지도는 이 순서대로 이미지를 얹는다.
+        imageLayers.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
         layerOrder = reordered
         registerUndo(before: old, actionName: "레이어 순서 변경")
     }

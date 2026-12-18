@@ -2645,6 +2645,8 @@ struct CourseEditMapView: NSViewRepresentable {
         private var draggingIndex: Int?
         private var needsFitOnFirstLoad = true
         private var builtRouteSignature: String = ""
+        /// 지금 얹은 RoutePoint 핸들이 어느 섹션의 어떤 경유지인지. 섹션만 바꿔 고르면 핸들만 바꿔 끼운다.
+        private var builtHandleSignature: String = ""
         private var builtSearchSignature: String = ""
         private var lastFocusedCueID: UUID?
         private var rangePolyline: RangeSelectionPolyline?
@@ -2685,7 +2687,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         func refresh() {
             guard let map = mapView else { return }
-            // 모든 섹션 형상과 활성 섹션을 포함한다.
+            // 모든 섹션 형상을 담는다. 고른 섹션은 핸들에만 쓰이므로 `builtHandleSignature`에 따로 둔다.
             let routeSig = draft.sections.map { section in
                 let legs = section.legs.map { leg in
                     let first = leg.trackPoints.first
@@ -2695,10 +2697,13 @@ struct CourseEditMapView: NSViewRepresentable {
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(section.isCourse):\(legs)"
-            }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
+            }.joined(separator: "|") + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
             let cueSig = !showsCues ? "hidden" : draft.allCourseCuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
-            guard sig != builtRouteSignature else { return }
+            guard sig != builtRouteSignature else {
+                syncRoutePointHandles(in: map)
+                return
+            }
             builtRouteSignature = sig
             // 선을 새로 얹으면 렌더러가 지금의 불투명도로 만들어진다.
             appliedSectionOpacities = sectionOpacities
@@ -2708,17 +2713,10 @@ struct CourseEditMapView: NSViewRepresentable {
             map.removeOverlays(map.routeOverlays)
             unpavedOverlay = nil
             appliedUnpavedRuns = nil
-            let routeAnns = map.annotations.compactMap { $0 as? RoutePointAnnotation }
-            let cueAnns = map.annotations.compactMap { $0 as? CuePointAnnotation }
-            map.removeAnnotations(routeAnns + cueAnns)
-
-            // RoutePoint 핸들은 활성 섹션에만 표시한다. 가린 섹션은 핸들도 그리지 않는다.
-            let showsActiveSection = !draft.isSelectedSectionHidden
-            if showsActiveSection {
-                for (i, rp) in draft.routePoints.enumerated() {
-                    map.addAnnotation(RoutePointAnnotation(routePoint: rp, index: i))
-                }
-            }
+            map.removeAnnotations(map.annotations.compactMap { $0 as? CuePointAnnotation })
+            // 경로를 다시 그릴 때는 핸들도 늘 새로 얹는다. 끌다 만 핸들이 제자리로 돌아오게 한다.
+            builtHandleSignature = ""
+            syncRoutePointHandles(in: map)
             // 위아래 순서는 그린 뒤 `arrangeLayers`가 레이어 목록 순서대로 맞춘다.
             // 코스에서 뺀 섹션은 엇갈린 점선으로 그린다. 여럿이 겹치면 칸을 나눠 색이 번갈아 보인다.
             let referenceSectionIDs = draft.sections.filter { !$0.isHidden && !$0.isCourse }.map(\.id)
@@ -2800,6 +2798,19 @@ struct CourseEditMapView: NSViewRepresentable {
                 if draft.sections.contains(where: { !$0.isHidden && !$0.routePoints.isEmpty }) {
                     fitMap(map: map)
                 }
+            }
+        }
+
+        /// RoutePoint 핸들은 고른 섹션에만 표시한다. 가린 섹션은 핸들도 그리지 않는다.
+        /// 고른 섹션이나 그 경유지가 바뀌었을 때만 핸들을 바꿔 끼운다.
+        private func syncRoutePointHandles(in map: MKMapView) {
+            let points = draft.isSelectedSectionHidden ? [] : draft.routePoints
+            let signature = "\(draft.selectedSectionID)#" + points.map { "\($0.id):\($0.lat),\($0.lon)" }.joined(separator: "|")
+            guard signature != builtHandleSignature else { return }
+            builtHandleSignature = signature
+            map.removeAnnotations(map.annotations.compactMap { $0 as? RoutePointAnnotation })
+            for (i, rp) in points.enumerated() {
+                map.addAnnotation(RoutePointAnnotation(routePoint: rp, index: i))
             }
         }
 

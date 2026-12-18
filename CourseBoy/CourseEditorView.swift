@@ -272,6 +272,7 @@ struct CourseEditorView: View {
         .task(id: draft.elevationFillKey) {
             await fillMissingElevations()
         }
+        .focusedSceneValue(\.courseEditToolState, toolState)
         .focusedSceneValue(\.courseFileCommandHandler, CourseFileCommandHandler(
             exportTCX: { saveDraftTCX() },
             exportGPX: { saveDraftGPX() },

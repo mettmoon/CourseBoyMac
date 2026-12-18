@@ -125,27 +125,26 @@ struct CourseSegmentSnapshot: Codable, Identifiable, Sendable, Equatable {
 
 // MARK: - TrackPointCodable
 
-/// TrackPoint(Sendable, non-Codable)를 저장하기 위한 경량 Codable 래퍼.
+/// TrackPoint(Sendable, non-Codable)를 저장하기 위한 경량 Codable 래퍼. 시간은 갖지 않는다.
 struct TrackPointCodable: Codable, Sendable, Equatable {
     var lat: Double
     var lon: Double
     var ele: Double?
-    var time: String?
     var cumKm: Double
 
-    init(lat: Double, lon: Double, ele: Double?, time: String? = nil, cumKm: Double) {
+    init(lat: Double, lon: Double, ele: Double?, cumKm: Double) {
         self.lat = lat
         self.lon = lon
         self.ele = ele
-        self.time = time
         self.cumKm = cumKm
     }
 
+    /// 시간은 저장하지 않는다. GPX/TCX로 내보낼 때 필요하면 누적거리로 만든다.
     init(_ tp: TrackPoint) {
-        lat = tp.lat; lon = tp.lon; ele = tp.ele; time = tp.time; cumKm = tp.cumKm
+        lat = tp.lat; lon = tp.lon; ele = tp.ele; cumKm = tp.cumKm
     }
 
-    var asTrackPoint: TrackPoint { TrackPoint(lat: lat, lon: lon, ele: ele, time: time, cumKm: cumKm) }
+    var asTrackPoint: TrackPoint { TrackPoint(lat: lat, lon: lon, ele: ele, time: nil, cumKm: cumKm) }
 }
 
 // MARK: - CourseSection
@@ -260,7 +259,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
                 lat: point.lat,
                 lon: point.lon,
                 ele: point.ele,
-                time: point.time,
+                time: nil,
                 cumKm: cumKm
             ))
         }

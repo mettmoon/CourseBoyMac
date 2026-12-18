@@ -1141,7 +1141,7 @@ private struct CourseEditorCuesheetSidebar: View {
     var body: some View {
         let pts = draft.allCourseTrackPoints
         let cues = draft.allCourseCuePoints
-        let elevationProgress = RouteElevationProgress(trackPoints: pts)
+        let elevationProgress = draft.courseElevationProgress
 
         VStack(spacing: 0) {
             layerList
@@ -1186,7 +1186,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     ForEach(cues) { cue in
                         CourseEditorCuePointListRow(
                             cue: cue,
-                            progress: elevationProgress.stats(at: cueTrackIndex(cue, in: pts)),
+                            progress: elevationProgress.stats(at: draft.courseTrackIndex(for: cue)),
                             onEdit: { onEditCue(cue.id) },
                             onDelete: { draft.removeCuePoints(ids: [cue.id]) }
                         )
@@ -2066,9 +2066,9 @@ private struct CourseEditorCueInspectorView: View {
         let cues = sortedCues
         let totalKm = pts.last?.cumKm ?? 0
         let elevation = courseElevationStats(pts)
-        let courseSections = draft.sections.filter(\.isCourse)
-        let totalGain = courseSections.reduce(0) { $0 + $1.elevationGainM }
-        let totalLoss = courseSections.reduce(0) { $0 + $1.elevationLossM }
+        let courseIndices = draft.sections.indices.filter { draft.sections[$0].isCourse }
+        let totalGain = courseIndices.reduce(0) { $0 + draft.elevationGainM(forSectionAt: $1) }
+        let totalLoss = courseIndices.reduce(0) { $0 + draft.elevationLossM(forSectionAt: $1) }
         let activeIndex = draft.selectedSectionIndex
         let activeSection = draft.sections[activeIndex]
         let activeKm = draft.sectionDistancesKm[activeIndex]
@@ -2121,8 +2121,8 @@ private struct CourseEditorCueInspectorView: View {
                 infoRow("이름", value: activeSection.displayName(at: activeIndex)
                     + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
                 infoRow("거리", value: formatKm(activeKm))
-                infoRow("획득고도", value: formatEle(activeSection.elevationGainM), valueColor: .red)
-                infoRow("누적 하강", value: formatEle(activeSection.elevationLossM), valueColor: .blue)
+                infoRow("획득고도", value: formatEle(draft.elevationGainM(forSectionAt: activeIndex)), valueColor: .red)
+                infoRow("누적 하강", value: formatEle(draft.elevationLossM(forSectionAt: activeIndex)), valueColor: .blue)
                 infoRow("경유지", value: formatCount(activeSection.routePoints.count))
                 infoRow("트랙 구간", value: formatCount(activeSection.legs.count))
                 infoRow("큐", value: formatCount(activeSection.cuePoints.count))
@@ -2145,10 +2145,10 @@ private struct CourseEditorCueInspectorView: View {
     private func cueDetail(cue: CourseCuePoint) -> some View {
         let pts = trackPoints
         let totalKm = pts.last?.cumKm ?? 0
-        let cueIdx = cueTrackIndex(cue, in: pts)
+        let cueIdx = draft.courseTrackIndex(for: cue)
         let cueKm = cueIdx.map { pts[$0].cumKm } ?? (cue.distanceMeters / 1000)
         let cueEle = cueIdx.flatMap { pts[$0].ele }
-        let elevationProgress = RouteElevationProgress(trackPoints: pts).stats(at: cueIdx)
+        let elevationProgress = draft.courseElevationProgress.stats(at: cueIdx)
 
         let cues = sortedCues
         let pos = cues.firstIndex(where: { $0.id == cue.id })
@@ -2342,7 +2342,7 @@ private struct CourseEditorCueInspectorView: View {
     }
 
     private func cueDistanceKm(_ cue: CourseCuePoint, trackPoints pts: [TrackPoint]) -> Double {
-        if let idx = cueTrackIndex(cue, in: pts) {
+        if let idx = draft.courseTrackIndex(for: cue) {
             return pts[idx].cumKm
         }
         return cue.distanceMeters / 1000
@@ -2399,8 +2399,8 @@ private struct CourseEditorCueInspectorView: View {
     }
 
     private func formatEleDelta(from a: CourseCuePoint, to b: CourseCuePoint, pts: [TrackPoint]) -> String {
-        guard let aIdx = cueTrackIndex(a, in: pts),
-              let bIdx = cueTrackIndex(b, in: pts),
+        guard let aIdx = draft.courseTrackIndex(for: a),
+              let bIdx = draft.courseTrackIndex(for: b),
               let aEle = pts[aIdx].ele, let bEle = pts[bIdx].ele else { return "—" }
         let diff = bEle - aEle
         let sign = diff > 0 ? "+" : (diff < 0 ? "" : "")

@@ -8,7 +8,10 @@ import CourseBoyKit
 final class CourseEditorDraft {
     /// 바뀌면 코스 전체 기준으로 미리 계산해 둔 값을 버린다.
     var sections: [CourseSection] {
-        didSet { derivedCache = nil }
+        didSet {
+            derivedCache = nil
+            cueLocationCache = nil
+        }
     }
     var selectedSectionID: UUID
     var title: String
@@ -711,6 +714,9 @@ final class CourseEditorDraft {
         var sectionTrackPoints: [[TrackPoint]] = []
         var trackPoints: [TrackPoint] = []
         var cuePoints: [CourseCuePoint] = []
+        /// `sections`와 같은 순서의 섹션별 획득고도·누적 하강(m).
+        var elevationGainsM: [Double] = []
+        var elevationLossesM: [Double] = []
     }
 
     @ObservationIgnored private var derivedCache: Derived?
@@ -725,6 +731,8 @@ final class CourseEditorDraft {
             let points = section.trackPoints
             let lengthKm = points.last?.cumKm ?? 0
             result.distancesKm.append(lengthKm)
+            result.elevationGainsM.append(section.elevationGainM)
+            result.elevationLossesM.append(section.elevationLossM)
             guard section.isCourse else { continue }
             let shifted = points.map { point in
                 TrackPoint(
@@ -758,6 +766,43 @@ final class CourseEditorDraft {
 
     /// 코스에 넣은 섹션의 큐를 거리 순으로 모은 것. 거리는 코스 전체 기준이다.
     var allCourseCuePoints: [CourseCuePoint] { derived.cuePoints }
+
+    func elevationGainM(forSectionAt index: Int) -> Double { derived.elevationGainsM[index] }
+    func elevationLossM(forSectionAt index: Int) -> Double { derived.elevationLossesM[index] }
+
+    /// 코스 트랙에서 각 큐가 놓인 점과, 코스 처음부터의 오르내림.
+    /// 큐마다 트랙 전체를 훑어야 해서, 섹션을 고를 때처럼 화면만 다시 그릴 때는 다시 구하지 않는다.
+    private struct CueLocations {
+        var trackIndices: [UUID: Int]
+        var progress: RouteElevationProgress
+    }
+
+    @ObservationIgnored private var cueLocationCache: CueLocations?
+
+    private var cueLocations: CueLocations {
+        // `derived`가 `sections`를 읽어 두므로, 이 값을 쓰는 뷰도 섹션 변경을 따라온다.
+        let derived = derived
+        if let cueLocationCache { return cueLocationCache }
+        var indices: [UUID: Int] = [:]
+        for cue in derived.cuePoints {
+            indices[cue.id] = cueTrackIndex(cue, in: derived.trackPoints)
+        }
+        let result = CueLocations(
+            trackIndices: indices,
+            progress: RouteElevationProgress(trackPoints: derived.trackPoints)
+        )
+        cueLocationCache = result
+        return result
+    }
+
+    /// `allCourseTrackPoints` 처음부터의 누적 오르내림.
+    var courseElevationProgress: RouteElevationProgress { cueLocations.progress }
+
+    /// 큐가 `allCourseTrackPoints`의 몇 번째 점에 놓이는지. 코스에 없는 큐는 직접 찾는다.
+    func courseTrackIndex(for cue: CourseCuePoint) -> Int? {
+        if let index = cueLocations.trackIndices[cue.id] { return index }
+        return cueTrackIndex(cue, in: derived.trackPoints)
+    }
 
     // MARK: - 고도 채우기
 

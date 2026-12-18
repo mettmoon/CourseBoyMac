@@ -18,8 +18,6 @@ struct ElevationChartView: View {
     var onClearRangeSelection: (() -> Void)? = nil
     /// 외부(구간 목록 등)에서 강조 표시할 거리 구간(km). 드래그 선택과 달리 인스펙터를 열지 않는다.
     var highlightedRangeKm: ClosedRange<Double>? = nil
-    /// 선택된 거리 구간(km)의 고도 그래프는 경사도 색을 진하게, 나머지는 옅게 그린다.
-    var selectedElevationRangeKm: ClosedRange<Double>? = nil
     /// true면 구간 선택이 확정될 때(드래그 종료 등) 해당 구간이 차트 폭을 꽉 채우도록 확대·스크롤한다.
     var zoomsToRangeSelection: Bool = false
     /// 값이 바뀔 때마다 전체 보기(경로 전체가 한 화면)로 되돌린다. ESC로 구간 해제 시 사용.
@@ -35,7 +33,6 @@ struct ElevationChartView: View {
     /// 비포장 구간(km). 이 구간의 고도 선은 점선으로 긋는다.
     var unpavedRangesKm: [ClosedRange<Double>] = []
     /// 섹션별 거리 구간(km)과 색. 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다.
-    /// `isSelected`인 섹션이 있으면 `selectedElevationRangeKm` 대신 그 섹션 밖을 옅게 칠한다.
     var sectionBands: [ElevationSectionBand] = []
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
     var onTapDistance: ((Double) -> Void)? = nil
@@ -224,8 +221,7 @@ struct ElevationChartView: View {
                                       focusedDistanceKm: focusedDistanceKm,
                                       pinnedDistanceKm: pinnedDistanceKm?.wrappedValue,
                                       rangeSelection: rangeSelection?.wrappedValue,
-                                      highlightedRangeKm: highlightedRangeKm,
-                                      selectedElevationRangeKm: selectedElevationRangeKm)
+                                      highlightedRangeKm: highlightedRangeKm)
                         }
                         .frame(width: contentWidth, height: stripH + chartBodyHeight + axisLabelHeight)
                         .pointerStyle(toolState?.pointerStyle)
@@ -532,8 +528,7 @@ struct ElevationChartView: View {
                            focusedDistanceKm: Double?,
                            pinnedDistanceKm: Double?,
                            rangeSelection: ChartRangeSelection?,
-                           highlightedRangeKm: ClosedRange<Double>?,
-                           selectedElevationRangeKm: ClosedRange<Double>?) {
+                           highlightedRangeKm: ClosedRange<Double>?) {
         guard let (minEle, maxEle) = eleRange, maxEle > minEle else { return }
         let eleSpan  = maxEle - minEle
         let bodyTop  = stripH
@@ -636,40 +631,10 @@ struct ElevationChartView: View {
             groupStart = groupEnd
         }
 
-        func drawProfile(in context: GraphicsContext, dimmed: Bool) {
-            for (band, path) in gradePaths {
-                context.fill(path, with: .color(Color(nsColor: band.color).opacity(dimmed ? 0.25 : 0.85)))
-            }
-            strokeElevationLine(profileLine, in: context, color: dimmed ? lineColor.opacity(0.45) : lineColor)
+        for (band, path) in gradePaths {
+            ctx.fill(path, with: .color(Color(nsColor: band.color).opacity(0.85)))
         }
-
-        // 고른 섹션(없으면 `selectedElevationRangeKm`) 밖은 옅게 칠한다.
-        let emphasisRangesKm: [ClosedRange<Double>] = {
-            let selectedSections = sectionBands.filter(\.isSelected).map(\.rangeKm)
-            if !selectedSections.isEmpty { return selectedSections }
-            return selectedElevationRangeKm.map { [$0] } ?? []
-        }().filter { $0.upperBound > $0.lowerBound }
-
-        if emphasisRangesKm.isEmpty {
-            drawProfile(in: ctx, dimmed: false)
-        } else {
-            var emphasis = Path()
-            for range in emphasisRangesKm {
-                let x1 = min(max(xPos(range.lowerBound), 0), size.width)
-                let x2 = min(max(xPos(range.upperBound), 0), size.width)
-                emphasis.addRect(CGRect(x: min(x1, x2), y: 0, width: abs(x2 - x1), height: size.height))
-            }
-            ctx.drawLayer { dimmedContext in
-                var outside = Path(CGRect(origin: .zero, size: size))
-                outside.addPath(emphasis)
-                dimmedContext.clip(to: outside, style: FillStyle(eoFill: true))
-                drawProfile(in: dimmedContext, dimmed: true)
-            }
-            ctx.drawLayer { emphasizedContext in
-                emphasizedContext.clip(to: emphasis)
-                drawProfile(in: emphasizedContext, dimmed: false)
-            }
-        }
+        strokeElevationLine(profileLine, in: ctx, color: lineColor)
 
         for breakIndex in elevationCache.breakBeforeIndices where breakIndex < normalized.count {
             let x = denormalize(normalized[breakIndex]).x
@@ -1552,7 +1517,6 @@ private struct CustomScalePopover: View {
 struct ElevationSectionBand: Equatable {
     let rangeKm: ClosedRange<Double>
     let color: Color
-    let isSelected: Bool
 }
 
 struct ElevationMarker: Identifiable, Equatable {

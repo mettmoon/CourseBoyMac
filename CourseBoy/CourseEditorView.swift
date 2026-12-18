@@ -545,7 +545,6 @@ struct CourseEditorView: View {
                 rangeSelection: $rangeSelection,
                 pinnedDistanceKm: $pinnedDistanceKm,
                 onClearRangeSelection: { clearRangeSelection() },
-                selectedElevationRangeKm: draft.selectedSectionCourseRangeKm,
                 zoomsToRangeSelection: true,
                 zoomResetToken: zoomResetToken,
                 onAddCueAtHover: { km in
@@ -679,8 +678,7 @@ struct CourseEditorView: View {
             let start = draft.courseStartKm(forSectionAt: index)
             return ElevationSectionBand(
                 rangeKm: start ... (start + draft.sectionDistancesKm[index]),
-                color: Color(nsColor: SectionPalette.nsColor(section.colorHex)),
-                isSelected: section.id == draft.selectedSectionID
+                color: Color(nsColor: SectionPalette.nsColor(section.colorHex))
             )
         }
     }

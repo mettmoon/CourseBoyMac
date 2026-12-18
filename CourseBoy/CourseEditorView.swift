@@ -108,7 +108,7 @@ struct CourseEditorView: View {
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
-    /// 메뉴·섹션 버튼으로 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
+    /// 메뉴로 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
     @State private var elevationRefreshStatus: ElevationFillStatus?
     @State private var elevationRefreshTask: Task<Void, Never>?
 
@@ -1464,8 +1464,6 @@ private struct CourseEditorCuesheetSidebar: View {
             .buttonStyle(.plain)
             .disabled(!section.isCourse || draft.sectionDistancesKm[index] <= 0)
             .help(section.isCourse ? "이 섹션을 구간으로 선택" : "")
-
-            elevationRefreshMenu(for: section)
         }
         .frame(height: Self.sectionRowHeight)
     }
@@ -1633,23 +1631,6 @@ private struct CourseEditorCuesheetSidebar: View {
             CourseImageLayerStore.shared.store(image, for: updated)
         }
         updateImageLayer(updated, "이미지 다시 연결", nil)
-    }
-
-    /// 섹션 오른쪽 끝의 고도 새로고침 버튼. 누르면 고도를 받아 올 소스를 고른다.
-    private func elevationRefreshMenu(for section: CourseSection) -> some View {
-        Menu {
-            ElevationSourceMenuItems { source in
-                onRefreshSectionElevation(section.id, source)
-            }
-        } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.caption)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(!canRefreshElevation || !section.legs.contains { !$0.trackPoints.isEmpty })
-        .help("이 섹션의 고도 새로고침")
     }
 
     private var routeColor: Binding<RouteColorMode> {

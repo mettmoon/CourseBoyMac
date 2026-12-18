@@ -569,7 +569,7 @@ final class CourseEditorDraft {
                 let leftRoutePoint = CourseRoutePoint(lat: splitPoint.lat, lon: splitPoint.lon)
                 let rightRoutePoint = CourseRoutePoint(lat: splitPoint.lat, lon: splitPoint.lon)
 
-                // 왼쪽은 이름·색·가림 상태를 그대로 잇고, 오른쪽은 새 색을 받는다.
+                // 왼쪽은 이름·색·가림·코스 상태를 그대로 잇고, 오른쪽은 새 색을 받는다.
                 var left = section
                 left.routePoints = Array(section.routePoints.prefix(legIndex + 1)) + [leftRoutePoint]
                 left.legs = Array(section.legs.prefix(legIndex)) + [splitLegs.left]
@@ -578,7 +578,8 @@ final class CourseEditorDraft {
                     routePoints: [rightRoutePoint] + Array(section.routePoints.suffix(from: legIndex + 1)),
                     legs: [splitLegs.right] + Array(section.legs.suffix(from: legIndex + 1)),
                     cuePoints: shiftedRightCues(section.cuePoints, splitMeters: distanceKm * 1000),
-                    isHidden: section.isHidden
+                    isHidden: section.isHidden,
+                    isCourse: section.isCourse
                 )
                 sections[index] = left
                 sections.insert(right, at: index + 1)
@@ -742,7 +743,8 @@ final class CourseEditorDraft {
             routePoints: [rightStart] + Array(section.routePoints.suffix(from: routePointIndex + 1)),
             legs: Array(section.legs.suffix(from: routePointIndex)),
             cuePoints: shiftedRightCues(section.cuePoints, splitMeters: distanceKm * 1000),
-            isHidden: section.isHidden
+            isHidden: section.isHidden,
+            isCourse: section.isCourse
         )
         sections[sectionIndex] = left
         sections.insert(right, at: sectionIndex + 1)

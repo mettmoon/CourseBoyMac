@@ -105,6 +105,9 @@ enum CoursePlanFileCoder {
             if section.isHidden {
                 sectionElement.addAttribute(attribute("hidden", "true"))
             }
+            if section.opacity < 1 {
+                sectionElement.addAttribute(attribute("opacity", decimal(section.opacity, places: 3)))
+            }
 
             let routePoints = XMLElement(name: "RoutePoints")
             for point in section.routePoints {
@@ -190,7 +193,8 @@ enum CoursePlanFileCoder {
             cuePoints: parseCuePoints(firstChild(of: element, named: "CuePoints")),
             name: nonEmpty(element.attribute(forName: "name")?.stringValue) ?? "",
             colorHex: nonEmpty(element.attribute(forName: "color")?.stringValue),
-            isHidden: element.attribute(forName: "hidden")?.stringValue == "true"
+            isHidden: element.attribute(forName: "hidden")?.stringValue == "true",
+            opacity: doubleAttribute(of: element, named: "opacity") ?? 1
         )
     }
 

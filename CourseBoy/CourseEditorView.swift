@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import MapKit
 import CourseBoyKit
 import CourseBoyMapFile
@@ -63,32 +64,31 @@ func cuePointGlyph(for value: String) -> CuePointGlyph {
 
 // MARK: - CourseEditorView
 
-/// 코스 편집 화면.
-/// draft(로컬 복사본)에서 작업하다가 "저장"으로 CourseRecord에 커밋, "취소"로 폐기.
+/// 코스 창의 화면. 보기와 편집이 한 화면이다.
+/// 바꾼 내용은 곧바로 문서에 반영되고(`CourseEditorDraft`), 문서의 실행 취소·저장을 그대로 쓴다.
 struct CourseEditorView: View {
     @ObservedObject var course: CourseRecord
-    /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양). 보기 화면과 함께 쓰고 파일에 저장하지 않는다.
-    @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
-    /// 지도에 참고로 함께 그리는 다른 코스 파일들. 보기 화면과 함께 쓴다.
+    /// 문서가 들고 있는 편집 상태.
+    var draft: CourseEditorDraft
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들.
     @Binding var referenceRoutes: [CourseReferenceRoute]
-    /// 지도에서 직접 조절하고 있는 이미지 레이어. 보기 화면과 함께 쓴다.
+    /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @Binding var selectedImageLayerID: UUID?
-    /// 이미지 레이어 목록을 바꿨을 때 호출한다. 이미지는 편집 초안이 아니라 문서에 바로 반영한다.
+    /// 이미지 레이어 목록을 바꿨을 때 호출한다. 문서에 반영하고 실행 취소에 올린다.
     var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)?
-    /// 편집하는 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
+    /// 이 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
     var fileURL: URL?
-    var onSave: (() -> Void)?
-    var onCancel: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
+    var onShare: () -> Void = {}
+    var onShow3D: () -> Void = {}
+    @Environment(\.undoManager) private var undoManager
 
-    @State private var draft: CourseEditorDraft
     @State private var isCalculating = false
-    @State private var showDiscardConfirm = false
-    @State private var closeConfirmed = false
     @State private var hoverInfo: RouteHoverInfo?
-    @State private var selectedCueID: UUID?
+    @State private var selectedCueIDs: Set<UUID> = []
     @State private var editingCueID: UUID?
     @State private var rangeSelection: ChartRangeSelection?
+    /// 지도·고도 그래프를 클릭해 고정한 지점(코스 누적 거리, km).
+    @State private var pinnedDistanceKm: Double?
     @State private var isInspectorPresented = true
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
     @State private var zoomResetToken = 0
@@ -108,16 +108,20 @@ struct CourseEditorView: View {
     @AppStorage(RouteEngineStorageKey.editor) private var routeEngineRaw: String = RouteEngine.defaultEngine.rawValue
     @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.offlineProfile) private var offlineProfileRaw: String = MapRouteProfile.defaultProfile.rawValue
-    /// 경로 색은 보기 화면과 같은 설정을 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
     @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     @State private var elevationFillStatus: ElevationFillStatus?
-    /// 메뉴에서 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
+    /// 메뉴·섹션 버튼으로 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
     @State private var elevationRefreshStatus: ElevationFillStatus?
     @State private var elevationRefreshTask: Task<Void, Never>?
+
+    /// 큐 하나만 골랐을 때의 그 큐. 여러 개를 고르면 nil.
+    private var selectedCueID: UUID? {
+        selectedCueIDs.count == 1 ? selectedCueIDs.first : nil
+    }
 
     private var routeColorMode: RouteColorMode {
         RouteColorMode(rawValue: routeColorRaw) ?? .section
@@ -176,25 +180,19 @@ struct CourseEditorView: View {
         }
     }
 
-    init(
-        course: CourseRecord,
-        sectionStyles: Binding<[UUID: CourseSectionLineStyle]> = .constant([:]),
-        referenceRoutes: Binding<[CourseReferenceRoute]> = .constant([]),
-        selectedImageLayerID: Binding<UUID?> = .constant(nil),
-        onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil,
-        fileURL: URL? = nil,
-        onSave: (() -> Void)? = nil,
-        onCancel: (() -> Void)? = nil
-    ) {
-        self.course = course
-        _sectionStyles = sectionStyles
-        _referenceRoutes = referenceRoutes
-        _selectedImageLayerID = selectedImageLayerID
-        self.onImageLayersEdit = onImageLayersEdit
-        self.fileURL = fileURL
-        self.onSave = onSave
-        self.onCancel = onCancel
-        _draft = State(initialValue: CourseEditorDraft(from: course))
+    /// 코스 누적 거리의 기준이 달라지는 변경(섹션 순서·길이·가림)을 알아채는 키.
+    private struct SectionLayoutKey: Equatable {
+        var ids: [UUID]
+        var distancesKm: [Double]
+        var hidden: [Bool]
+    }
+
+    private var sectionLayoutKey: SectionLayoutKey {
+        SectionLayoutKey(
+            ids: draft.sections.map(\.id),
+            distancesKm: draft.sectionDistancesKm,
+            hidden: draft.sections.map(\.isHidden)
+        )
     }
 
     var body: some View {
@@ -203,15 +201,19 @@ struct CourseEditorView: View {
         NavigationSplitView {
             CourseEditorCuesheetSidebar(
                 draft: draft,
-                sectionStyles: $sectionStyles,
                 referenceRoutes: $referenceRoutes,
                 imageLayers: course.imageLayers,
                 selectedImageLayerID: $selectedImageLayerID,
                 onImageLayersEdit: onImageLayersEdit,
                 fileURL: fileURL,
                 hasSurface: surfaceStatus?.analysis != nil,
-                selectedCueID: $selectedCueID,
-                onEditCue: { editingCueID = $0 }
+                selectedCueIDs: $selectedCueIDs,
+                onEditCue: { editingCueID = $0 },
+                onSelectSectionRange: { selectSectionRange($0) },
+                onRefreshSectionElevation: { sectionID, source in
+                    refreshElevations(from: source, sectionID: sectionID)
+                },
+                canRefreshElevation: elevationRefreshStatus != .loading && elevationRefreshStatus != .failed
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
@@ -229,32 +231,33 @@ struct CourseEditorView: View {
                     InspectorToggleButton(isPresented: $isInspectorPresented)
                 }
         }
-        .onChange(of: draft.cuePoints.map(\.id)) { _, ids in
-            if let sel = selectedCueID, !ids.contains(sel) {
-                selectedCueID = nil
+        .onChange(of: selectedCueIDs) { _, ids in
+            syncRangeSelectionFromCueSelection(ids)
+        }
+        .onChange(of: draft.allCourseCuePoints.map(\.id)) { _, ids in
+            // 지워졌거나 가린 섹션으로 들어간 큐는 선택에서 뺀다.
+            let validIDs = Set(ids)
+            let validSelection = selectedCueIDs.intersection(validIDs)
+            if selectedCueIDs != validSelection {
+                selectedCueIDs = validSelection
             }
-            if let editing = editingCueID, !ids.contains(editing) {
+            if let editing = editingCueID, draft.cueLocation(id: editing) == nil {
                 editingCueID = nil
             }
         }
-        .onChange(of: draft.selectedSectionID) {
-            selectedCueID = nil
-            editingCueID = nil
-        }
-        .onChange(of: draft.sections.map(\.id)) {
+        .onChange(of: sectionLayoutKey) {
+            // 코스 누적 거리가 달라지므로 거리 기반 선택을 비운다.
             rangeSelection = nil
+            pinnedDistanceKm = nil
         }
-        .onChange(of: draft.sections.map(\.distanceKm)) {
-            rangeSelection = nil
-        }
-        .onChange(of: draft.sections.map(\.isHidden)) {
-            // 가림 상태가 바뀌면 코스 누적 거리가 달라지므로 거리 기반 선택을 비운다.
-            rangeSelection = nil
-        }
-        // ESC는 편집기를 닫지 않고, 구간 선택이 있을 때만 해제한다.
+        // ESC는 구간 선택이 있을 때만 해제한다.
         .onEscapeKey(isEnabled: rangeSelection != nil) { clearRangeSelection() }
         .onAppear {
+            draft.undoManager = undoManager
             keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
+        }
+        .onChange(of: undoManager) { _, manager in
+            draft.undoManager = manager
         }
         .onChange(of: mapViewRef) {
             keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
@@ -275,15 +278,7 @@ struct CourseEditorView: View {
             canExport: !draft.allCourseTrackPoints.isEmpty && draft.hasValidTitle
         ))
         .focusedSceneValue(\.courseSectionCommandHandler, CourseSectionCommandHandler(
-            setAllColors: { hex in
-                draft.setAllSectionColors(hex: hex)
-                // 보기 화면에서 잠깐 입힌 색이 새 색을 가리지 않도록 지운다.
-                for (id, style) in sectionStyles where style.colorHex != nil {
-                    var cleared = style
-                    cleared.colorHex = nil
-                    sectionStyles[id] = cleared == CourseSectionLineStyle() ? nil : cleared
-                }
-            },
+            setAllColors: { draft.setAllSectionColors(hex: $0) },
             initialColorHex: draft.sections.first?.colorHex,
             canSetColors: !draft.sections.isEmpty
         ))
@@ -292,29 +287,19 @@ struct CourseEditorView: View {
             canRefresh: elevationRefreshStatus != .loading && elevationRefreshStatus != .failed
                 && draft.sections.contains { $0.legs.contains { !$0.trackPoints.isEmpty } }
         ))
-        .confirmationDialog("변경 사항을 버리시겠습니까?", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
-            Button("변경 사항 버리기", role: .destructive) { closeConfirmed = true }
-            Button("계속 편집", role: .cancel) {}
-        } message: {
-            Text("저장하지 않은 변경 사항은 모두 사라집니다.")
-        }
-        .onChange(of: closeConfirmed) { _, confirmed in
-            if confirmed {
-                closeEditor()
-            }
-        }
         .sheet(isPresented: Binding(
             get: { editingCueID != nil },
             set: { if !$0 { editingCueID = nil } }
         )) {
-            if let cueID = editingCueID,
-               let cue = draft.cuePoints.first(where: { $0.id == cueID }) {
+            if let cueID = editingCueID, let location = draft.cueLocation(id: cueID) {
+                // 큐의 거리는 그 큐가 속한 섹션 시작 기준이라, 그 섹션의 트랙으로 고친다.
                 CuePointEditSheet(
-                    cue: cue,
-                    trackPoints: draft.allTrackPoints,
+                    cue: draft.sections[location.sectionIndex].cuePoints[location.cueIndex],
+                    trackPoints: draft.sections[location.sectionIndex].trackPoints,
+                    measuresFromSectionStart: draft.sections.filter { !$0.isHidden }.count > 1,
                     onSave: { updated in
                         draft.updateCuePoint(updated)
-                        selectedCueID = updated.id
+                        selectedCueIDs = [updated.id]
                         rangeSelection = nil
                         editingCueID = nil
                     },
@@ -329,23 +314,62 @@ struct CourseEditorView: View {
         }
     }
 
-    // MARK: - 가운데 컨텐츠 (지도 + 고도그래프)
+    // MARK: - 선택 (큐·구간·지점)
 
-    private var selectedSectionMapRange: ChartRangeSelection? {
-        guard let rangeSelection,
-              sectionIndex(containing: rangeSelection) == draft.selectedSectionIndex else { return nil }
-        let start = draft.selectedSectionCourseStartKm
-        return ChartRangeSelection(
-            startKm: rangeSelection.startKm - start,
-            endKm: rangeSelection.endKm - start,
-            isDragging: rangeSelection.isDragging
-        )
-    }
-
-    /// 사용자가 구간 선택을 해제(ESC·해제 버튼)하면 그래프·지도를 전체 보기로 되돌린다.
+    /// 구간 선택을 해제한다(ESC·해제 버튼). 큐 두 개를 골라 생긴 구간이면 그 큐 선택도 함께 비워,
+    /// 큐는 선택돼 있는데 구간만 없는 어긋난 상태가 남지 않게 한다.
+    /// 그래프·지도는 전체 보기로 되돌린다.
     private func clearRangeSelection() {
         rangeSelection = nil
+        if selectedCueIDs.count == 2 {
+            selectedCueIDs.removeAll()
+        }
         zoomResetToken += 1
+    }
+
+    /// 큐 두 개를 고르면 그 사이를 구간으로 선택한다.
+    private func syncRangeSelectionFromCueSelection(_ ids: Set<UUID>) {
+        guard ids.count == 2 else {
+            if rangeSelection?.isDragging != true {
+                rangeSelection = nil
+            }
+            return
+        }
+        let selected = draft.allCourseCuePoints.filter { ids.contains($0.id) }
+        guard selected.count == 2 else {
+            rangeSelection = nil
+            return
+        }
+        let startKm = selected[0].distanceMeters / 1000
+        let endKm = selected[1].distanceMeters / 1000
+        guard abs(endKm - startKm) > 0 else {
+            rangeSelection = nil
+            return
+        }
+        rangeSelection = ChartRangeSelection(startKm: startKm, endKm: endKm, isDragging: false)
+    }
+
+    /// 섹션의 코스 거리 범위를 구간으로 선택한다.
+    /// 큐 선택을 비우면 `onChange`가 구간도 지우므로, 그 뒤에 구간을 설정한다.
+    private func selectSectionRange(_ range: ClosedRange<Double>) {
+        guard range.upperBound > range.lowerBound else { return }
+        let selection = ChartRangeSelection(
+            startKm: range.lowerBound, endKm: range.upperBound, isDragging: false
+        )
+        pinnedDistanceKm = nil
+        if selectedCueIDs.isEmpty {
+            rangeSelection = selection
+        } else {
+            selectedCueIDs.removeAll()
+            DispatchQueue.main.async { rangeSelection = selection }
+        }
+    }
+
+    /// 누른 지점이 속한 섹션을 고른다.
+    private func selectSection(atCourseDistanceKm km: Double) {
+        if let index = draft.sectionIndex(containingCourseDistanceKm: km) {
+            draft.selectSection(draft.sections[index].id)
+        }
     }
 
     private func sectionIndex(containing range: ChartRangeSelection) -> Int? {
@@ -373,12 +397,14 @@ struct CourseEditorView: View {
 
     @ViewBuilder
     private var inspectorPane: some View {
-        if rangeSelection != nil {
+        if rangeSelection != nil || pinnedDistanceKm != nil {
             VStack(spacing: 0) {
                 SelectionInspectorStack(
                     trackPoints: draft.allCourseTrackPoints,
                     rangeSelection: rangeSelection,
-                    onClearRange: { clearRangeSelection() }
+                    pinnedDistanceKm: pinnedDistanceKm,
+                    onClearRange: { clearRangeSelection() },
+                    onClearPin: { pinnedDistanceKm = nil }
                 )
                 if let range = rangeSelection {
                     Divider()
@@ -394,6 +420,7 @@ struct CourseEditorView: View {
                         range.lengthKm <= 0 || range.isDragging
                             || sectionIndex(containing: range) == nil
                     )
+                    .help("구간의 시작과 끝에 큐시트 항목을 넣습니다. 한 섹션 안의 구간만 넣을 수 있습니다.")
                     .padding(12)
                 }
             }
@@ -402,10 +429,13 @@ struct CourseEditorView: View {
                 course: course,
                 draft: draft,
                 selectedCueID: selectedCueID,
+                surfaceStatus: surfaceStatus,
                 onEditCue: { editingCueID = $0 }
             )
         }
     }
+
+    // MARK: - 가운데 컨텐츠 (지도 + 고도그래프)
 
     @ViewBuilder
     private var detailPane: some View {
@@ -418,14 +448,17 @@ struct CourseEditorView: View {
                         searchResults: $searchResults,
                         mapViewRef: $mapViewRef,
                         selectedCueID: selectedCueID,
-                        rangeSelection: selectedSectionMapRange,
-                        cameraRangeSelection: rangeSelection,
+                        rangeSelection: rangeSelection,
+                        pinnedDistanceKm: pinnedDistanceKm,
                         zoomResetToken: zoomResetToken,
                         hoverInfo: $hoverInfo,
                         mapStyle: mapStyle.wrappedValue,
                         tileSource: MapFileStore.shared.displayTileSource,
                         routeColorMode: routeColorMode,
-                        sectionOpacities: sectionStyles.compactMapValues { $0.opacity == 1 ? nil : $0.opacity },
+                        sectionOpacities: Dictionary(
+                            draft.sections.filter { $0.opacity != 1 }.map { ($0.id, $0.opacity) },
+                            uniquingKeysWith: { first, _ in first }
+                        ),
                         unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                         showsCues: showsCuesheet,
                         imageLayers: course.imageLayers,
@@ -436,16 +469,19 @@ struct CourseEditorView: View {
                         toolState: toolState,
                         editTool: toolState.tool,
                         toolCursor: toolState.cursor,
-                        onSelectCue: { selectedCueID = $0 },
-                        onDeselectFocus: { selectedCueID = nil },
+                        onSelectCue: { selectedCueIDs = [$0] },
+                        onDeselectFocus: {
+                            selectedCueIDs.removeAll()
+                            rangeSelection = nil
+                            pinnedDistanceKm = nil
+                        },
                         onSearchInVisibleRect: { rect in
                             performSearch(in: rect)
                         },
                         onSelectRoute: { courseKm in
-                            // 누른 경로의 섹션을 고른다.
-                            if let index = draft.sectionIndex(containingCourseDistanceKm: courseKm) {
-                                draft.selectSection(draft.sections[index].id)
-                            }
+                            // 누른 경로의 섹션을 고르고 그 지점을 고정한다.
+                            selectSection(atCourseDistanceKm: courseKm)
+                            pinnedDistanceKm = courseKm
                         },
                         onBladeSplit: { courseKm in
                             splitSectionFromElevation(distanceKm: courseKm)
@@ -514,6 +550,8 @@ struct CourseEditorView: View {
                 focusedDistanceKm: focusedDistanceKm(),
                 hoverInfo: $hoverInfo,
                 rangeSelection: $rangeSelection,
+                pinnedDistanceKm: $pinnedDistanceKm,
+                onClearRangeSelection: { clearRangeSelection() },
                 selectedElevationRangeKm: draft.selectedSectionCourseRangeKm,
                 zoomsToRangeSelection: true,
                 zoomResetToken: zoomResetToken,
@@ -526,22 +564,20 @@ struct CourseEditorView: View {
                 onSearchAtHover: { _ in
                     triggerSearch()
                 },
-                onBackgroundClick: { selectedCueID = nil },
+                onBackgroundClick: { selectedCueIDs.removeAll() },
                 unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? [],
                 sectionBands: elevationSectionBands(),
                 onTapDistance: { km in
-                    // 누른 지점의 섹션을 고른다. 편집 화면에서는 지점을 고정하지 않는다.
-                    if let index = draft.sectionIndex(containingCourseDistanceKm: km) {
-                        draft.selectSection(draft.sections[index].id)
-                    }
+                    // 누른 지점의 섹션을 고른다. 지점 고정은 그래프가 맡는다.
+                    selectSection(atCourseDistanceKm: km)
                 },
                 toolState: toolState
             )
         }
     }
 
-    /// 노면 소스가 있으면 코스 전체의 노면을 구한다. 편집하는 동안 잦게 바뀌므로 잠깐 기다렸다가 계산한다.
-    /// OSRM 경로·직선 구간처럼 고도가 없는 leg에 DEM 고도를 채운다.
+    /// 새로 그린 구간(OSRM 경로·직선 구간)처럼 고도가 없는 leg에 DEM 고도를 채운다.
+    /// 파일을 열 때부터 고도가 없던 leg는 채우지 않는다.
     /// 조회 한도에 걸리면 간격을 늘려 가며 다시 시도한다.
     private func fillMissingElevations() async {
         let legs = draft.legsMissingElevation
@@ -564,25 +600,38 @@ struct CourseEditorView: View {
             if filled.count == legs.count {
                 elevationFillStatus = nil
                 draft.applyFilledElevations(filled)
+                markDocumentChanged()
                 return
             }
             elevationFillStatus = .failed
             // 일부라도 채우면 빠진 leg 목록이 바뀌어 이 task가 새로 시작된다.
             draft.applyFilledElevations(filled)
+            if !filled.isEmpty { markDocumentChanged() }
         }
         elevationFillStatus = .gaveUp
     }
 
-    /// 코스 전체(가린 섹션 포함)의 고도를 `source`에서 다시 받아 덮어쓴다.
-    private func refreshElevations(from source: ElevationSource) {
+    /// 채운 고도는 실행 취소에 올리지 않으므로, 저장할 것이 생겼다고 문서에 따로 알린다.
+    private func markDocumentChanged() {
+        guard let window = mapViewRef?.window,
+              let document = NSDocumentController.shared.document(for: window) else { return }
+        document.updateChangeCount(.changeDone)
+    }
+
+    /// 고도를 `source`에서 다시 받아 덮어쓴다.
+    /// `sectionID`를 주면 그 섹션만, 없으면 코스 전체(가린 섹션 포함)를 새로 받는다.
+    private func refreshElevations(from source: ElevationSource, sectionID: UUID? = nil) {
         elevationRefreshTask?.cancel()
-        elevationRefreshTask = Task { await runElevationRefresh(from: source) }
+        elevationRefreshTask = Task { await runElevationRefresh(from: source, sectionID: sectionID) }
     }
 
     /// 모든 leg를 다 받았을 때만 한꺼번에 적용해 실행 취소 한 번으로 되돌릴 수 있게 한다.
     /// 조회 한도에 걸리면 간격을 늘려 가며 다시 시도한다. 그때까지 받은 표본은 캐시에 남아 이어서 받는다.
-    private func runElevationRefresh(from source: ElevationSource) async {
-        let legs = draft.sections.flatMap(\.legs).filter { !$0.trackPoints.isEmpty }
+    private func runElevationRefresh(from source: ElevationSource, sectionID: UUID?) async {
+        let legs = draft.sections
+            .filter { sectionID == nil || $0.id == sectionID }
+            .flatMap(\.legs)
+            .filter { !$0.trackPoints.isEmpty }
         guard !legs.isEmpty else { return }
         var retryDelays: [Duration] = source.retriesAfterFailure
             ? [.zero, .seconds(15), .seconds(30), .seconds(60)]
@@ -596,7 +645,10 @@ struct CourseEditorView: View {
             let refreshed = results.compactMap { $0 }
             if refreshed.count == legs.count {
                 // 그사이 형상을 고친 leg는 건너뛴다.
-                draft.applyRefreshedElevations(Dictionary(uniqueKeysWithValues: zip(legs.map(\.id), refreshed)))
+                draft.applyRefreshedElevations(
+                    Dictionary(zip(legs.map(\.id), refreshed), uniquingKeysWith: { first, _ in first }),
+                    actionName: sectionID == nil ? "고도 새로고침" : "섹션 고도 새로고침"
+                )
                 elevationRefreshStatus = nil
                 return
             }
@@ -608,6 +660,7 @@ struct CourseEditorView: View {
         elevationRefreshStatus = nil
     }
 
+    /// 노면 소스가 있으면 코스 전체의 노면을 구한다. 편집하는 동안 잦게 바뀌므로 잠깐 기다렸다가 계산한다.
     private func loadSurface() async {
         let store = MapFileStore.shared
         let points = draft.allCourseTrackPoints
@@ -632,7 +685,7 @@ struct CourseEditorView: View {
             guard !section.isHidden else { return nil }
             let start = draft.courseStartKm(forSectionAt: index)
             return ElevationSectionBand(
-                rangeKm: start ... (start + section.distanceKm),
+                rangeKm: start ... (start + draft.sectionDistancesKm[index]),
                 color: Color(nsColor: SectionPalette.nsColor(section.colorHex)),
                 isSelected: section.id == draft.selectedSectionID
             )
@@ -641,8 +694,8 @@ struct CourseEditorView: View {
 
     private func focusedDistanceKm() -> Double? {
         guard let id = selectedCueID,
-              let cue = draft.cuePoints.first(where: { $0.id == id }) else { return nil }
-        return draft.selectedSectionCourseStartKm + cue.distanceMeters / 1000
+              let cue = draft.allCourseCuePoints.first(where: { $0.id == id }) else { return nil }
+        return cue.distanceMeters / 1000
     }
 
     private func addCueFromElevation(distanceKm: Double, trackPoints pts: [TrackPoint]) {
@@ -872,27 +925,7 @@ struct CourseEditorView: View {
     @ToolbarContentBuilder
     private var editorToolbar: some ToolbarContent {
         ToolbarItem {
-            // Undo / Redo — draft.undoCount를 읽어 canUndo/canRedo 변화 시 재렌더링
-            let _ = draft.undoCount
-            ControlGroup {
-                Button {
-                    draft.undoManager.undo()
-                } label: {
-                    Label("실행 취소", systemImage: "arrow.uturn.backward")
-                }
-                .disabled(!draft.undoManager.canUndo)
-                .help(draft.undoManager.canUndo ? "실행 취소: \(draft.undoManager.undoActionName)" : "실행 취소")
-                .keyboardShortcut("z", modifiers: .command)
-
-                Button {
-                    draft.undoManager.redo()
-                } label: {
-                    Label("다시 실행", systemImage: "arrow.uturn.forward")
-                }
-                .disabled(!draft.undoManager.canRedo)
-                .help(draft.undoManager.canRedo ? "다시 실행: \(draft.undoManager.redoActionName)" : "다시 실행")
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-            }
+            UndoRedoButtons()
         }
 
         ToolbarItem {
@@ -910,27 +943,19 @@ struct CourseEditorView: View {
         ToolbarSpacer(.flexible)
 
         ToolbarItem(placement: .primaryAction) {
-            Button("취소") {
-                if draft.hasChanges {
-                    showDiscardConfirm = true
-                } else {
-                    closeEditor()
-                }
+            Button(action: onShare) {
+                Label("공유 이미지", systemImage: "square.and.arrow.up")
             }
+            .disabled(draft.allCourseTrackPoints.isEmpty)
+            .help("코스 공유 이미지 만들기")
         }
 
-        ToolbarItem(placement: .confirmationAction) {
-            Button("저장") {
-                draft.commit(to: course)
-                if let onSave {
-                    onSave()
-                } else {
-                    dismiss()
-                }
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: onShow3D) {
+                Label("3D 경로", systemImage: "view.3d")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!draft.hasValidTitle)
-            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(draft.allCourseTrackPoints.isEmpty)
+            .help("3D 경로 보기")
         }
     }
 
@@ -971,12 +996,45 @@ struct CourseEditorView: View {
         .help(searchError ?? "카카오 로컬 검색")
     }
 
-    private func closeEditor() {
-        if let onCancel {
-            onCancel()
-        } else {
-            dismiss()
-            NSApp.keyWindow?.close()
+}
+
+/// 문서의 실행 취소·다시 실행 버튼. 단축키(⌘Z·⇧⌘Z)는 편집 메뉴가 맡는다.
+private struct UndoRedoButtons: View {
+    @Environment(\.undoManager) private var undoManager
+    /// 실행 취소 스택이 바뀔 때마다 올려 버튼 상태를 다시 읽게 한다.
+    @State private var revision = 0
+
+    private static let changeNotifications: [Notification.Name] = [
+        .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
+        .NSUndoManagerDidCloseUndoGroup, .NSUndoManagerCheckpoint,
+    ]
+
+    var body: some View {
+        let _ = revision
+        let canUndo = undoManager?.canUndo ?? false
+        let canRedo = undoManager?.canRedo ?? false
+        ControlGroup {
+            Button {
+                undoManager?.undo()
+            } label: {
+                Label("실행 취소", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!canUndo)
+            .help(canUndo ? "실행 취소: \(undoManager?.undoActionName ?? "")" : "실행 취소")
+
+            Button {
+                undoManager?.redo()
+            } label: {
+                Label("다시 실행", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!canRedo)
+            .help(canRedo ? "다시 실행: \(undoManager?.redoActionName ?? "")" : "다시 실행")
+        }
+        .onReceive(
+            Publishers.MergeMany(Self.changeNotifications.map { NotificationCenter.default.publisher(for: $0) })
+                .receive(on: RunLoop.main)
+        ) { note in
+            if (note.object as? UndoManager) === undoManager { revision &+= 1 }
         }
     }
 }
@@ -1051,24 +1109,30 @@ private struct RouteEnginePicker: View {
 
 // MARK: - CourseEditorCuesheetSidebar
 
-/// 좌측 큐시트 사이드바. 거리 순으로 정렬하고, 상세 수정은 별도 시트에서 처리한다.
+/// 코스 창 좌측 사이드바.
+/// 위에서부터 섹션 목록, 외부파일(지도에 겹쳐 보는 다른 코스 파일·이미지) 목록, 큐시트를 차례로 둔다.
+/// 큐시트는 가리지 않은 모든 섹션의 큐를 코스 거리 순서로 보여 준다.
 private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
-    /// 섹션마다 잠깐 입힌 선 모양(섹션 ID → 모양). 편집 화면은 투명도만 쓴다.
-    @Binding var sectionStyles: [UUID: CourseSectionLineStyle]
     /// 지도에 참고로 함께 그리는 다른 코스 파일들.
     @Binding var referenceRoutes: [CourseReferenceRoute]
-    /// 코스 선 밑에 깔아 보는 이미지들.
+    /// 지도 밑에 깔아 보는 이미지들과 지도에서 조절 중인 이미지.
     var imageLayers: [CourseImageLayer] = []
     @Binding var selectedImageLayerID: UUID?
     var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
     var fileURL: URL? = nil
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
-    @Binding var selectedCueID: UUID?
+    @Binding var selectedCueIDs: Set<UUID>
     var onEditCue: (UUID) -> Void
+    /// 섹션의 거리 칸을 눌렀을 때 그 섹션의 코스 거리 범위(km)를 넘긴다.
+    var onSelectSectionRange: (ClosedRange<Double>) -> Void = { _ in }
+    /// 섹션의 고도를 고른 소스에서 다시 받는다.
+    var onRefreshSectionElevation: (UUID, ElevationSource) -> Void = { _, _ in }
+    /// 고도 새로고침을 시작할 수 있는지(다른 새로고침이 돌고 있지 않은지).
+    var canRefreshElevation: Bool = true
 
-    /// 보기 화면과 함께 쓰는 경로 색 설정.
+    /// 경로 색 설정. 모든 코스 창이 함께 쓴다.
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
@@ -1080,13 +1144,9 @@ private struct CourseEditorCuesheetSidebar: View {
     @State private var renameText = ""
     @FocusState private var isRenameFieldFocused: Bool
 
-    /// distanceMeters 기준 정렬. 동일 거리에서는 추가 순서를 보존.
-    private var sortedCues: [CourseCuePoint] {
-        draft.cuePoints.sorted { $0.distanceMeters < $1.distanceMeters }
-    }
-
     var body: some View {
-        let pts = draft.allTrackPoints
+        let pts = draft.allCourseTrackPoints
+        let cues = draft.allCourseCuePoints
         let elevationProgress = RouteElevationProgress(trackPoints: pts)
 
         VStack(spacing: 0) {
@@ -1107,7 +1167,7 @@ private struct CourseEditorCuesheetSidebar: View {
             HStack {
                 Text("큐시트")
                     .font(.subheadline.bold())
-                Text("\(draft.cuePoints.count)개")
+                Text("\(cues.count)개")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1116,14 +1176,14 @@ private struct CourseEditorCuesheetSidebar: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .help("큐시트 항목 추가")
+                .help("선택한 섹션에 큐시트 항목 추가")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
             Divider()
 
-            if draft.cuePoints.isEmpty {
+            if cues.isEmpty {
                 ContentUnavailableView {
                     Label("큐시트 없음", systemImage: "list.bullet")
                 } description: {
@@ -1134,42 +1194,40 @@ private struct CourseEditorCuesheetSidebar: View {
                 // 남는 높이를 채워 섹션 목록이 큐시트가 있을 때처럼 위에 붙게 한다.
                 .frame(maxHeight: .infinity)
             } else {
-                List(selection: $selectedCueID) {
-                    ForEach(sortedCues) { cue in
+                // 두 개를 고르면 그 사이가 구간으로 선택된다.
+                List(selection: $selectedCueIDs) {
+                    ForEach(cues) { cue in
                         CourseEditorCuePointListRow(
                             cue: cue,
-                            progress: cueElevationProgress(for: cue, trackPoints: pts, progress: elevationProgress),
+                            progress: elevationProgress.stats(at: cueTrackIndex(cue, in: pts)),
                             onEdit: { onEditCue(cue.id) },
-                            onDelete: { deleteCue(cue.id) }
+                            onDelete: { draft.removeCuePoints(ids: [cue.id]) }
                         )
                         .tag(cue.id)
                     }
                     .onDelete { offsets in
-                        // sortedCues 기준 offset → draft.cuePoints의 실제 idx 매핑
-                        let ids = offsets.map { sortedCues[$0].id }
-                        let realOffsets = IndexSet(ids.compactMap { id in
-                            draft.cuePoints.firstIndex(where: { $0.id == id })
-                        })
-                        draft.removeCuePoints(at: realOffsets)
+                        draft.removeCuePoints(ids: Set(offsets.map { cues[$0].id }))
                     }
                 }
                 // 우클릭 메뉴와 더블클릭(primaryAction)을 List 수준에서 처리한다.
                 // 행에 onTapGesture(count: 2)를 달면 단일 클릭 선택이 늦어진다.
                 .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let id = ids.first {
+                    if ids.count == 1, let id = ids.first {
                         Button {
                             onEditCue(id)
                         } label: {
                             Label("수정", systemImage: "pencil")
                         }
+                    }
+                    if !ids.isEmpty {
                         Button(role: .destructive) {
-                            deleteCue(id)
+                            draft.removeCuePoints(ids: ids)
                         } label: {
                             Label("삭제", systemImage: "trash")
                         }
                     }
                 } primaryAction: { ids in
-                    if let id = ids.first { onEditCue(id) }
+                    if ids.count == 1, let id = ids.first { onEditCue(id) }
                 }
             }
         }
@@ -1259,6 +1317,15 @@ private struct CourseEditorCuesheetSidebar: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                if draft.hasCustomSectionOpacity {
+                    Button {
+                        draft.resetSectionOpacities()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("섹션 투명도를 기본값으로 되돌리기")
+                }
                 Menu {
                     Button {
                         draft.mergeSelectedWithNext()
@@ -1353,15 +1420,16 @@ private struct CourseEditorCuesheetSidebar: View {
             .buttonStyle(.plain)
             .help(section.isHidden ? "섹션 보이기" : "섹션 가리기")
 
-            // 보기 화면과 같은 경로 색 바. 경사도 방식은 색을 고를 수 없고 투명도만 바꾼다.
+            // 경로 색 바. 경사도 방식은 색을 고를 수 없고 투명도만 바꾼다. 색과 투명도는 코스에 저장된다.
             RouteLineStyleButton(
                 mode: routeColor,
                 showsSurface: hasSurface ? $showsSurface : nil,
                 color: routeColor.wrappedValue == .grade ? nil : sectionColorBinding(for: section),
-                opacity: sectionOpacityBinding(for: section.id),
+                opacity: sectionOpacityBinding(for: section),
                 colorCaption: "섹션 선 색",
                 lockedCaption: "경사도 방식에서는 색을 바꿀 수 없습니다"
             )
+            .disabled(section.isHidden)
 
             if renamingSectionID == section.id {
                 TextField("섹션 \(index + 1)", text: $renameText)
@@ -1383,13 +1451,42 @@ private struct CourseEditorCuesheetSidebar: View {
 
             Spacer(minLength: 4)
 
-            Text(formatRouteDistance(section.distanceKm))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .strikethrough(section.isHidden)
-                .opacity(section.isHidden ? 0.6 : 1)
+            // 거리 칸을 누르면 이 섹션 전체를 구간으로 선택한다(행 클릭은 섹션 고르기).
+            Button {
+                draft.selectSection(section.id)
+                onSelectSectionRange(draft.courseRangeKm(forSectionAt: index))
+            } label: {
+                Text(formatRouteDistance(draft.sectionDistancesKm[index]))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .strikethrough(section.isHidden)
+                    .opacity(section.isHidden ? 0.6 : 1)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(section.isHidden || draft.sectionDistancesKm[index] <= 0)
+            .help(section.isHidden ? "" : "이 섹션을 구간으로 선택")
+
+            elevationRefreshMenu(for: section)
         }
         .frame(height: Self.sectionRowHeight)
+    }
+
+    /// 섹션 오른쪽 끝의 고도 새로고침 버튼. 누르면 고도를 받아 올 소스를 고른다.
+    private func elevationRefreshMenu(for section: CourseSection) -> some View {
+        Menu {
+            ElevationSourceMenuItems { source in
+                onRefreshSectionElevation(section.id, source)
+            }
+        } label: {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.caption)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!canRefreshElevation || !section.legs.contains { !$0.trackPoints.isEmpty })
+        .help("이 섹션의 고도 새로고침")
     }
 
     private var routeColor: Binding<RouteColorMode> {
@@ -1407,23 +1504,15 @@ private struct CourseEditorCuesheetSidebar: View {
         )
     }
 
-    /// 섹션 색을 바꾼다. 보기 화면에서 잠깐 입힌 색이 새 색을 가리지 않도록 함께 지운다.
     private func setSectionColor(_ id: UUID, hex: String) {
         draft.setSectionColor(id, hex: hex)
-        if var style = sectionStyles[id], style.colorHex != nil {
-            style.colorHex = nil
-            sectionStyles[id] = style == CourseSectionLineStyle() ? nil : style
-        }
     }
 
-    private func sectionOpacityBinding(for id: UUID) -> Binding<Double> {
+    /// 섹션 선의 투명도. 바꾸면 코스에 저장된다.
+    private func sectionOpacityBinding(for section: CourseSection) -> Binding<Double> {
         Binding(
-            get: { sectionStyles[id]?.opacity ?? 1 },
-            set: { opacity in
-                var style = sectionStyles[id] ?? CourseSectionLineStyle()
-                style.opacity = opacity
-                sectionStyles[id] = style == CourseSectionLineStyle() ? nil : style
-            }
+            get: { section.opacity },
+            set: { draft.setSectionOpacity(section.id, opacity: $0) }
         )
     }
 
@@ -1441,6 +1530,23 @@ private struct CourseEditorCuesheetSidebar: View {
             Label(section.isHidden ? "보이기" : "가리기",
                   systemImage: section.isHidden ? "eye" : "eye.slash")
         }
+
+        Button {
+            draft.selectSection(section.id)
+            onSelectSectionRange(draft.courseRangeKm(forSectionAt: index))
+        } label: {
+            Label("이 섹션을 구간으로 선택", systemImage: "arrow.left.and.right")
+        }
+        .disabled(section.isHidden || draft.sectionDistancesKm[index] <= 0)
+
+        Menu {
+            ElevationSourceMenuItems { source in
+                onRefreshSectionElevation(section.id, source)
+            }
+        } label: {
+            Label("고도 새로고침", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .disabled(!canRefreshElevation || !section.legs.contains { !$0.trackPoints.isEmpty })
 
         Menu {
             ForEach(SectionPalette.entries) { entry in
@@ -1487,18 +1593,6 @@ private struct CourseEditorCuesheetSidebar: View {
         draft.renameSection(id, to: renameText)
     }
 
-    private func deleteCue(_ id: UUID) {
-        guard let idx = draft.cuePoints.firstIndex(where: { $0.id == id }) else { return }
-        draft.removeCuePoints(at: IndexSet(integer: idx))
-    }
-
-    private func cueElevationProgress(
-        for cue: CourseCuePoint,
-        trackPoints pts: [TrackPoint],
-        progress: RouteElevationProgress
-    ) -> RouteElevationProgressStats? {
-        progress.stats(at: cueTrackIndex(cue, in: pts))
-    }
 }
 
 // MARK: - CourseEditorCuePointListRow
@@ -1600,6 +1694,8 @@ private struct CuePointAddSheet: View {
 private struct CuePointEditSheet: View {
     var cue: CourseCuePoint
     var trackPoints: [TrackPoint]
+    /// 섹션이 여럿이면 거리가 코스가 아니라 큐가 속한 섹션의 시작부터임을 밝힌다.
+    var measuresFromSectionStart: Bool
     var onSave: (CourseCuePoint) -> Void
     var onCancel: () -> Void
 
@@ -1616,11 +1712,13 @@ private struct CuePointEditSheet: View {
     init(
         cue: CourseCuePoint,
         trackPoints: [TrackPoint],
+        measuresFromSectionStart: Bool = false,
         onSave: @escaping (CourseCuePoint) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.cue = cue
         self.trackPoints = trackPoints
+        self.measuresFromSectionStart = measuresFromSectionStart
         self.onSave = onSave
         self.onCancel = onCancel
         _name = State(initialValue: cue.name)
@@ -1664,7 +1762,7 @@ private struct CuePointEditSheet: View {
                 Section {
                     HStack {
                         TextField(
-                            "시작지점으로부터 거리",
+                            measuresFromSectionStart ? "섹션 시작으로부터 거리" : "시작지점으로부터 거리",
                             value: $distanceKm,
                             format: .number.precision(.fractionLength(3))
                         )
@@ -1688,7 +1786,7 @@ private struct CuePointEditSheet: View {
                         .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("위치")
+                    Text(measuresFromSectionStart ? "위치 (섹션 안)" : "위치")
                 }
             }
             .formStyle(.grouped)
@@ -1731,19 +1829,19 @@ private struct CuePointEditSheet: View {
 
 // MARK: - CourseEditorCueInspectorView
 
-/// 우측 인스펙터: 선택된 큐 상세 정보. 보기 화면 CourseCueInspectorView와 동일 정보 +
-/// "수정", "삭제" 버튼.
+/// 우측 인스펙터. 큐를 하나 고르면 그 큐의 상세 정보와 "수정"·"삭제" 버튼을,
+/// 고르지 않았으면 코스 개요(코스 전체와 선택한 섹션)를 보여 준다. 거리는 모두 코스 전체 기준이다.
 private struct CourseEditorCueInspectorView: View {
     var course: CourseRecord
     var draft: CourseEditorDraft
     var selectedCueID: UUID?
+    /// 지도 파일로 구한 노면. nil이면 노면 섹션을 보이지 않는다.
+    var surfaceStatus: CourseSurfaceStatus? = nil
     var onEditCue: (UUID) -> Void
 
-    private var sortedCues: [CourseCuePoint] {
-        draft.cuePoints.sorted { $0.distanceMeters < $1.distanceMeters }
-    }
+    private var sortedCues: [CourseCuePoint] { draft.allCourseCuePoints }
 
-    private var trackPoints: [TrackPoint] { draft.allTrackPoints }
+    private var trackPoints: [TrackPoint] { draft.allCourseTrackPoints }
 
     @State private var isEditingTitle = false
     @State private var titleText = ""
@@ -1808,7 +1906,7 @@ private struct CourseEditorCueInspectorView: View {
             Divider()
 
             if let cueID = selectedCueID,
-               let cue = draft.cuePoints.first(where: { $0.id == cueID }) {
+               let cue = sortedCues.first(where: { $0.id == cueID }) {
                 ScrollView {
                     cueDetail(cue: cue)
                         .padding(16)
@@ -1828,7 +1926,12 @@ private struct CourseEditorCueInspectorView: View {
         let cues = sortedCues
         let totalKm = pts.last?.cumKm ?? 0
         let elevation = courseElevationStats(pts)
-        let activeSection = draft.sections[draft.selectedSectionIndex]
+        let visibleSections = draft.sections.filter { !$0.isHidden }
+        let totalGain = visibleSections.reduce(0) { $0 + $1.elevationGainM }
+        let totalLoss = visibleSections.reduce(0) { $0 + $1.elevationLossM }
+        let activeIndex = draft.selectedSectionIndex
+        let activeSection = draft.sections[activeIndex]
+        let activeKm = draft.sectionDistancesKm[activeIndex]
 
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
@@ -1847,9 +1950,15 @@ private struct CourseEditorCueInspectorView: View {
 
             section(title: "주행 요약", icon: "speedometer") {
                 infoRow("총 거리", value: formatKm(totalKm))
-                infoRow("획득고도", value: formatEle(activeSection.elevationGainM), valueColor: .red)
-                infoRow("누적 하강", value: formatEle(activeSection.elevationLossM), valueColor: .blue)
-                infoRow("상승 밀도", value: formatElevationDensity(activeSection.elevationGainM, totalKm: totalKm))
+                infoRow("획득고도", value: formatEle(elevation.hasData ? totalGain : nil), valueColor: .red)
+                infoRow("누적 하강", value: formatEle(elevation.hasData ? totalLoss : nil), valueColor: .blue)
+                infoRow("상승 밀도", value: formatElevationDensity(elevation.hasData ? totalGain : nil, totalKm: totalKm))
+            }
+
+            if let surfaceStatus {
+                section(title: "노면", icon: "road.lanes") {
+                    surfaceRows(surfaceStatus)
+                }
             }
 
             section(title: "고도 범위", icon: "mountain.2") {
@@ -1861,11 +1970,22 @@ private struct CourseEditorCueInspectorView: View {
             }
 
             section(title: "경로 구성", icon: "point.3.connected.trianglepath.dotted") {
-                infoRow("전체 섹션", value: formatCount(draft.sections.count))
-                infoRow("활성 섹션 경유지", value: formatCount(draft.routePoints.count))
-                infoRow("활성 섹션 트랙 구간", value: formatCount(draft.trackSegments.count))
+                infoRow("섹션", value: formatCount(draft.sections.count))
+                infoRow("경유지", value: formatCount(draft.sections.reduce(0) { $0 + $1.routePoints.count }))
+                infoRow("트랙 구간", value: formatCount(draft.sections.reduce(0) { $0 + $1.legs.count }))
                 infoRow("트랙 포인트", value: formatCount(pts.count))
                 infoRow("고도 데이터", value: elevation.hasData ? "있음" : "없음")
+            }
+
+            section(title: "선택한 섹션", icon: "square.stack.3d.up") {
+                infoRow("이름", value: activeSection.displayName(at: activeIndex)
+                    + (activeSection.isHidden ? " (가림)" : ""))
+                infoRow("거리", value: formatKm(activeKm))
+                infoRow("획득고도", value: formatEle(activeSection.elevationGainM), valueColor: .red)
+                infoRow("누적 하강", value: formatEle(activeSection.elevationLossM), valueColor: .blue)
+                infoRow("경유지", value: formatCount(activeSection.routePoints.count))
+                infoRow("트랙 구간", value: formatCount(activeSection.legs.count))
+                infoRow("큐", value: formatCount(activeSection.cuePoints.count))
             }
 
             section(title: "큐시트 요약", icon: "list.bullet.rectangle") {
@@ -1916,9 +2036,7 @@ private struct CourseEditorCueInspectorView: View {
                     .controlSize(.small)
 
                     Button(role: .destructive) {
-                        if let idx = draft.cuePoints.firstIndex(where: { $0.id == cue.id }) {
-                            draft.removeCuePoints(at: IndexSet(integer: idx))
-                        }
+                        draft.removeCuePoints(ids: [cue.id])
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1978,6 +2096,41 @@ private struct CourseEditorCueInspectorView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func surfaceRows(_ status: CourseSurfaceStatus) -> some View {
+        switch status {
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("지도 파일에서 노면 정보를 읽는 중…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+        case .unavailable:
+            Text("노면 정보를 가져올 지도 파일을 읽지 못했습니다. 설정 › 지도 파일에서 확인하세요.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+        case .ready(let analysis):
+            // 정보 없음은 0이면 숨긴다.
+            let shown: [RoadSurface] = analysis.unknownKm > 0 ? [.paved, .unpaved, .unknown] : [.paved, .unpaved]
+            SurfaceShareBar(analysis: analysis)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 3)
+            ForEach(shown, id: \.self) { surface in
+                let km = analysis.distanceKm(of: surface)
+                let share = analysis.totalKm > 0 ? km / analysis.totalKm * 100 : 0
+                infoRow(surface.displayName, value: "\(formatKm(km)) (\(String(format: "%.1f", share))%)")
             }
         }
     }
@@ -2165,10 +2318,10 @@ struct CourseEditMapView: NSViewRepresentable {
     @Binding var searchResults: [KakaoLocalResult]
     @Binding var mapViewRef: MKMapView?
     var selectedCueID: UUID?
+    /// 코스 전체 기준(km) 선택 구간. 선으로 긋고, 확정되면 그 구간이 보이게 카메라를 옮긴다.
     var rangeSelection: ChartRangeSelection?
-    /// 코스 전체 기준(km) 선택 구간. 확정되면 해당 구간으로 카메라를 확대 이동한다.
-    /// `rangeSelection`은 활성 섹션 안의 구간만 그리므로 카메라 이동은 별도로 받는다.
-    var cameraRangeSelection: ChartRangeSelection? = nil
+    /// 고정한 지점(코스 누적 거리, km).
+    var pinnedDistanceKm: Double? = nil
     /// 값이 바뀔 때마다 카메라를 코스 전체 보기로 되돌린다.
     var zoomResetToken: Int = 0
     /// 고도 그래프와 지도가 함께 쓰는 hover 지점. 거리는 코스 전체 기준(km)이다.
@@ -2310,7 +2463,8 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
         context.coordinator.syncFocusedCue(in: map, focusedID: selectedCueID)
         context.coordinator.syncRangeSelection(in: map, selection: rangeSelection)
-        context.coordinator.syncCameraRange(in: map, selection: cameraRangeSelection)
+        context.coordinator.syncCameraRange(in: map, selection: rangeSelection)
+        context.coordinator.syncPinnedLocation(in: map, distanceKm: pinnedDistanceKm)
         context.coordinator.syncZoomReset(in: map, token: zoomResetToken)
         context.coordinator.syncHoverLocation(in: map, info: hoverInfo)
         promoteRangeEndpointAnnotationViews(in: map)
@@ -2405,7 +2559,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.isHidden):\(legs)"
             }.joined(separator: "|") + "#active=\(draft.selectedSectionID)" + "#color=\(routeColorMode.rawValue)\(drawsSurface ? "+surface" : "")"
-            let cueSig = !showsCues ? "hidden" : draft.cuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
+            let cueSig = !showsCues ? "hidden" : draft.allCourseCuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else { return }
             builtRouteSignature = sig
@@ -2423,7 +2577,7 @@ struct CourseEditMapView: NSViewRepresentable {
             let cueAnns = map.annotations.compactMap { $0 as? CuePointAnnotation }
             map.removeAnnotations(routeAnns + cueAnns)
 
-            // RoutePoint 핸들은 활성 섹션에만 표시한다. 가린 섹션은 핸들·큐도 그리지 않는다.
+            // RoutePoint 핸들은 활성 섹션에만 표시한다. 가린 섹션은 핸들도 그리지 않는다.
             let showsActiveSection = !draft.isSelectedSectionHidden
             if showsActiveSection {
                 for (i, rp) in draft.routePoints.enumerated() {
@@ -2475,16 +2629,18 @@ struct CourseEditMapView: NSViewRepresentable {
                 directionSectionIDs.append(section.id)
             }
             map.addOverlays(directionPolylines, level: .aboveRoads)
-            if showsActiveSection, showsCues {
-                for cue in draft.cuePoints where cue.lat != 0 || cue.lon != 0 {
+            // 큐는 가리지 않은 모든 섹션의 것을 보여 준다.
+            if showsCues {
+                for cue in draft.allCourseCuePoints where cue.lat != 0 || cue.lon != 0 {
                     map.addAnnotation(CuePointAnnotation(cue: cue))
                 }
             }
 
             // refresh로 cue annotation을 새로 만들었으니, 선택 동기화 트리거
             lastFocusedCueID = nil
-            // range overlay는 syncRangeSelection이 별도로 다시 만든다.
+            // range overlay와 고정 지점은 각 sync가 새 경로 기준으로 다시 만든다.
             lastRangeSignature = ""
+            lastPinnedSignature = ""
             // hover 지점은 다음 sync에서 새 경로 기준으로 다시 놓는다.
             if let hoverAnnotation { map.removeAnnotation(hoverAnnotation) }
             hoverAnnotation = nil
@@ -2613,7 +2769,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
             guard let selection, selection.lengthKm > 0 else { return }
 
-            let allPts = draftAllTrackPoints()
+            // 구간은 코스 전체 기준이라 선택한 섹션 밖에 걸쳐 있어도 그린다.
+            let allPts = courseTrackPoints
             guard allPts.count >= 2 else { return }
 
             let rangePts = trackPointsInRange(allPts, range: selection)
@@ -2651,6 +2808,41 @@ struct CourseEditMapView: NSViewRepresentable {
             fitMap(map: map)
         }
 
+        // MARK: 고정 지점
+
+        private var pinnedAnnotation: PinnedLocationAnnotation?
+        private var lastPinnedSignature = ""
+        private var lastRevealedPinnedKm: Double?
+
+        /// 고정한 지점에 핀을 놓는다. 새로 고정했을 때만 그 지점이 보이게 지도를 옮긴다.
+        func syncPinnedLocation(in map: MKMapView, distanceKm: Double?) {
+            let sig: String = distanceKm.map { String(format: "%.6f", $0) } ?? ""
+            guard sig != lastPinnedSignature else { return }
+            lastPinnedSignature = sig
+
+            if let existing = pinnedAnnotation {
+                map.removeAnnotation(existing)
+                pinnedAnnotation = nil
+            }
+
+            let shouldReveal = distanceKm != lastRevealedPinnedKm
+            lastRevealedPinnedKm = distanceKm
+
+            guard let km = distanceKm,
+                  let info = routeHoverInfo(trackPoints: courseTrackPoints, nearestToDistanceKm: km) else { return }
+
+            let annotation = PinnedLocationAnnotation(
+                lat: info.lat, lon: info.lon,
+                distanceKm: info.distanceKm,
+                elevationMeters: info.elevationMeters
+            )
+            map.addAnnotation(annotation)
+            pinnedAnnotation = annotation
+            if shouldReveal {
+                revealCoordinateIfNeeded(annotation.coordinate, in: map)
+            }
+        }
+
         /// 코스 전체 기준 선택 구간이 새로 확정되면 그 구간이 보이도록 카메라를 이동한다.
         func syncCameraRange(in map: MKMapView, selection: ChartRangeSelection?) {
             guard let selection, !selection.isDragging, selection.lengthKm > 0 else {
@@ -2661,7 +2853,7 @@ struct CourseEditMapView: NSViewRepresentable {
             guard sig != lastCameraRangeSignature else { return }
             lastCameraRangeSignature = sig
 
-            let rangePts = trackPointsInRange(draft.allCourseTrackPoints, range: selection)
+            let rangePts = trackPointsInRange(courseTrackPoints, range: selection)
             guard rangePts.count >= 2 else { return }
             var rect = MKMapRect.null
             for pt in rangePts {
@@ -2928,7 +3120,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        /// 선택 모드: 큐·검색 결과·고정 지점 위 클릭은 그쪽에 맡기고, 경로 위 클릭은 지점을 고정한다.
+        /// 선택 모드: 큐·검색 결과 위 클릭은 그쪽에 맡기고, 경로 위 클릭은 그 섹션을 고르고 지점을 고정한다.
         /// 빈 곳을 클릭하면 큐 선택만 푼다(경로를 만들지 않는다).
         private func handleSelectionClick(at pt: CGPoint, in map: MKMapView) {
             let hitRadius: CGFloat = 20
@@ -2950,14 +3142,14 @@ struct CourseEditMapView: NSViewRepresentable {
                 if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius { return }
             }
 
-            // 경로(트랙) 위 클릭 → 그 섹션을 고른다 (RoutePoint 추가하지 않음).
+            // 경로(트랙) 위 클릭 → 그 섹션을 고르고 지점을 고정한다 (RoutePoint 추가하지 않음).
             // 선택하지 않은 섹션의 경로도 누를 수 있게 보이는 모든 섹션에서 찾는다.
             if let onSelectRoute, let courseKm = courseDistanceKm(at: pt, in: map) {
                 onSelectRoute(courseKm)
                 return
             }
 
-            // 빈 영역 → 큐 포커스 해제
+            // 빈 영역 → 큐·구간·고정 지점 선택 해제
             onDeselectFocus()
         }
 
@@ -3279,6 +3471,19 @@ struct CourseEditMapView: NSViewRepresentable {
                 v.titleVisibility = .visible
                 return v
             }
+            if annotation is PinnedLocationAnnotation {
+                // 클릭을 가로채지 않게 해, 밑의 경로를 다시 눌러 지점을 옮길 수 있게 한다.
+                let identifier = "pinnedLocation"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+                    ?? ClickThroughAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+                view.annotation = annotation
+                view.image = Self.pinnedDotImage
+                view.displayPriority = .required
+                view.canShowCallout = false
+                view.isEnabled = false
+                view.zPriority = .max
+                return view
+            }
             if annotation is HoverAnnotation {
                 // 마우스 바로 밑에 놓이므로 클릭을 가로채지 않게 해, 밑의 RoutePoint 드래그·큐 선택이 그대로 되게 한다.
                 let identifier = "hoverPoint"
@@ -3296,6 +3501,7 @@ struct CourseEditMapView: NSViewRepresentable {
         }
 
         private static let hoverDotImage: NSImage = makeHoverDotImage()
+        private static let pinnedDotImage: NSImage = makePinnedDotImage()
 
         func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView,
                      didChange newState: MKAnnotationView.DragState,

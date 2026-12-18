@@ -8,46 +8,29 @@ struct CourseDocumentView: View {
     var container: AppContainer
     var fileURL: URL?
 
-    @State private var isEditing = false
     @State private var showing3D = false
     @State private var showingShare = false
+    /// 지도에 참고로 함께 그리는 다른 코스 파일들. 이 창에서만 유지한다.
     @State private var referenceRoutes: [CourseReferenceRoute] = []
-    @State private var sectionStyles: [UUID: CourseSectionLineStyle] = [:]
     /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @State private var selectedImageLayerID: UUID?
     @State private var registeredRecentFileURL: URL?
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        Group {
-            if isEditing {
-                CourseEditorView(
-                    course: document.course,
-                    sectionStyles: $sectionStyles,
-                    referenceRoutes: $referenceRoutes,
-                    selectedImageLayerID: $selectedImageLayerID,
-                    onImageLayersEdit: { applyImageLayersEdit($0) },
-                    fileURL: fileURL,
-                    onSave: { isEditing = false },
-                    onCancel: { isEditing = false }
-                )
-                .navigationTitle(document.course.title)
-                .navigationSubtitle("코스 편집")
-            } else {
-                CourseWorkspaceView(
-                    course: document.course,
-                    container: container,
-                    referenceRoutes: $referenceRoutes,
-                    sectionStyles: $sectionStyles,
-                    selectedImageLayerID: $selectedImageLayerID,
-                    onImageLayersEdit: { applyImageLayersEdit($0) },
-                    fileURL: fileURL,
-                    onEdit: { isEditing = true },
-                    onShare: { showingShare = true },
-                    onShow3D: { showing3D = true }
-                )
-            }
-        }
+        // 보기와 편집이 한 화면이다. 바꾼 내용은 곧바로 문서에 반영되고 실행 취소할 수 있다.
+        CourseEditorView(
+            course: document.course,
+            draft: document.editor,
+            referenceRoutes: $referenceRoutes,
+            selectedImageLayerID: $selectedImageLayerID,
+            onImageLayersEdit: { applyImageLayersEdit($0) },
+            fileURL: fileURL,
+            onShare: { showingShare = true },
+            onShow3D: { showing3D = true }
+        )
+        .navigationTitle(document.course.title)
+        .navigationSubtitle("코스")
         .onAppear {
             closeWelcomeWindows()
             registerRecentCourseIfNeeded()
@@ -65,16 +48,15 @@ struct CourseDocumentView: View {
         .focusedSceneValue(
             \.courseCommandHandler,
             CourseCommandHandler(
-                edit: { isEditing = true },
-                share: { if !isEditing { showingShare = true } },
+                share: { showingShare = true },
                 copySegmentInfo: { copySegmentInfoToPasteboard() },
-                canShare: !isEditing && !document.course.allTrackPoints.isEmpty,
+                canShare: !document.course.allTrackPoints.isEmpty,
                 canCopySegmentInfo: !document.course.segmentSnapshots.isEmpty
             )
         )
     }
 
-    /// 보기·편집 화면에서 바꾼 이미지 레이어를 문서에 반영하고 실행 취소에 올린다.
+    /// 코스 화면에서 바꾼 이미지 레이어를 문서에 반영하고 실행 취소에 올린다.
     private func applyImageLayersEdit(_ edit: CourseImageLayerEdit) {
         document.setImageLayers(
             edit.layers,

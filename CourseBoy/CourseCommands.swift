@@ -8,14 +8,8 @@ struct CourseCommands: Commands {
 
     var body: some Commands {
         CommandMenu("코스") {
-            Button("편집…") {
-                handler?.edit()
-            }
-            .disabled(handler == nil)
-            .keyboardShortcut("E", modifiers: [.command])
-
             Button("공유 이미지 만들기…") {
-                handler?.share?()
+                handler?.share()
             }
             .disabled(handler?.canShare != true)
 
@@ -29,8 +23,7 @@ struct CourseCommands: Commands {
             Divider()
 
             Menu("섹션") {
-                // 모든 섹션의 선 색을 한 가지로 맞춘다. 편집 중이면 코스에 저장되고(실행 취소 가능),
-                // 보기 화면에서는 섹션 목록에서 고른 색처럼 그 창에서만 바뀐다.
+                // 모든 섹션의 선 색을 한 가지로 맞춘다. 코스에 저장되고 실행 취소할 수 있다.
                 Menu("모든 섹션 색상 설정") {
                     ForEach(SectionPalette.entries) { entry in
                         Button(entry.name) {
@@ -52,32 +45,40 @@ struct CourseCommands: Commands {
 
             Divider()
 
-            // 편집 중인 코스 전체의 고도를 고른 소스에서 다시 받아 덮어쓴다.
+            // 코스 전체의 고도를 고른 소스에서 다시 받아 덮어쓴다. 섹션 하나만 받으려면 섹션 목록의 버튼을 쓴다.
             // 소스는 설정에서 추가한 지도 파일 중 DEM이 있는 것들, 그리고 온라인 소스다.
             // 지도 파일은 평활화 세기를 골라 새로고침한다.
             Menu("고도 새로고침") {
-                let mapFiles = ElevationSource.mapFiles
-                if !mapFiles.isEmpty {
-                    Section("지도 파일") {
-                        ForEach(mapFiles) { file in
-                            Menu(file.name) {
-                                ForEach(ElevationSmoothing.Level.allCases) { level in
-                                    let source = ElevationSource.mapFile(file, smoothing: level)
-                                    Button(source.menuTitle) {
-                                        elevationHandler?.refresh(source)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Section("온라인") {
-                    Button(ElevationSource.openMeteo.menuTitle) {
-                        elevationHandler?.refresh(.openMeteo)
-                    }
+                ElevationSourceMenuItems { source in
+                    elevationHandler?.refresh(source)
                 }
             }
             .disabled(elevationHandler?.canRefresh != true)
+        }
+    }
+}
+
+/// 고도를 받아 올 소스를 고르는 메뉴 항목. 코스 메뉴와 섹션 목록의 새로고침 버튼이 함께 쓴다.
+/// 소스는 설정에서 추가한 지도 파일 중 DEM이 있는 것들(평활화 세기를 고른다)과 온라인 소스다.
+struct ElevationSourceMenuItems: View {
+    var onPick: (ElevationSource) -> Void
+
+    var body: some View {
+        let mapFiles = ElevationSource.mapFiles
+        if !mapFiles.isEmpty {
+            Section("지도 파일") {
+                ForEach(mapFiles) { file in
+                    Menu(file.name) {
+                        ForEach(ElevationSmoothing.Level.allCases) { level in
+                            let source = ElevationSource.mapFile(file, smoothing: level)
+                            Button(source.menuTitle) { onPick(source) }
+                        }
+                    }
+                }
+            }
+        }
+        Section("온라인") {
+            Button(ElevationSource.openMeteo.menuTitle) { onPick(.openMeteo) }
         }
     }
 }

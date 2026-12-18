@@ -72,14 +72,6 @@ struct CourseReferenceRoute: Identifiable {
     }
 }
 
-/// 보기 화면에서 섹션 하나의 지도 선에 잠깐 입히는 모양. 창이 열려 있는 동안만 유지하고 파일에 저장하지 않는다.
-struct CourseSectionLineStyle: Equatable {
-    /// 선의 불투명도(0.1...1).
-    var opacity: Double = 1
-    /// 경로 색이 '섹션 색'일 때 파일의 섹션 색 대신 쓸 색("#RRGGBB"). nil이면 파일의 색.
-    var colorHex: String?
-}
-
 /// 지도 선을 닮은 색 견본. 선 색과 투명도를 그대로 보여 준다.
 struct RouteLineSwatch: View {
     /// nil이면 경사도처럼 여러 색으로 칠하는 선이다.
@@ -270,7 +262,7 @@ struct CourseImageLayerEdit {
     var coalescingKey: String? = nil
 }
 
-/// 코스 보기 화면 왼쪽 창의 '외부파일' 목록. 지도에 참고로 함께 그릴 다른 코스 파일과 이미지를 레이어처럼 다룬다.
+/// 코스 화면 왼쪽 창의 '외부파일' 목록. 지도에 참고로 함께 그릴 다른 코스 파일과 이미지를 레이어처럼 다룬다.
 /// 코스 파일마다 보임/숨김, 선 색, 투명도를 정하고 뺄 수 있다(창이 열려 있는 동안만 유지).
 /// 이미지는 보임/숨김, 투명도, 크기, 회전을 정하고 지도에서 직접 끌어 맞출 수 있다(코스 파일에 저장).
 struct CourseReferenceSectionView: View {

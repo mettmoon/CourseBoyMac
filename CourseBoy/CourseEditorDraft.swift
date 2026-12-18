@@ -1,12 +1,15 @@
 import Foundation
 import CourseBoyKit
 
-/// 코스 편집 세션의 로컬 작업 복사본.
-/// 문서 모델을 직접 건드리지 않고, 저장 시에만 CourseRecord에 커밋한다.
+/// 코스 창의 편집 상태. 문서(`CourseRecord`)의 섹션·제목을 들고 편집하며,
+/// 바꿀 때마다 곧바로 문서에 반영하고 문서의 실행 취소에 올린다(저장·취소 단계가 없다).
 /// 모든 변경은 snapshot 기반 undo/redo를 지원한다.
 @Observable
 final class CourseEditorDraft {
-    var sections: [CourseSection]
+    /// 바뀌면 코스 전체 기준으로 미리 계산해 둔 값을 버린다.
+    var sections: [CourseSection] {
+        didSet { derivedCache = nil }
+    }
     var selectedSectionID: UUID
     var title: String
 
@@ -18,44 +21,38 @@ final class CourseEditorDraft {
     var trackSegments: [[TrackPointCodable]] { sections[selectedSectionIndex].legs.map(\.trackPoints) }
     var cuePoints: [CourseCuePoint] { sections[selectedSectionIndex].cuePoints }
 
-    let undoManager = UndoManager()
+    /// 변경을 반영할 문서의 코스.
+    @ObservationIgnored private weak var course: CourseRecord?
 
-    /// UndoManager의 canUndo/canRedo는 KVO/Notification으로만 갱신되므로
-    /// SwiftUI 버튼 disabled 상태를 위해 수동으로 관리하는 트리거.
-    var undoCount: Int = 0  // undo/redo 호출 시 토글해 View를 재렌더링
+    /// 문서의 실행 취소 관리자. 창이 뜨면 넣어 준다.
+    @ObservationIgnored var undoManager: UndoManager? {
+        didSet {
+            guard oldValue !== undoManager else { return }
+            oldValue?.removeAllActions(withTarget: self)
+        }
+    }
 
-    private let initialSnapshot: Snapshot
-    private var notificationObservers: [NSObjectProtocol] = []
+    /// 슬라이더처럼 잇달아 오는 변경을 실행 취소 한 번으로 묶는 데 쓴다.
+    @ObservationIgnored private var lastUndoKey: String?
+    @ObservationIgnored private var lastUndoTime = Date.distantPast
+
+    /// 이번에 새로 그려서 고도를 채워야 하는 leg. 파일에 원래 고도가 없던 leg는 건드리지 않는다.
+    private var legIDsAwaitingElevation: Set<UUID> = []
 
     deinit {
-        notificationObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        undoManager?.removeAllActions(withTarget: self)
     }
 
     init(from course: CourseRecord) {
+        self.course = course
         var initialSections = course.sections.isEmpty ? [CourseSection()] : course.sections
         for index in initialSections.indices {
             initialSections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         }
         Self.assignMissingColors(in: &initialSections)
-        let initialSectionID = initialSections[0].id
         sections = initialSections
-        selectedSectionID = initialSectionID
+        selectedSectionID = initialSections[0].id
         title = course.title
-        initialSnapshot = Snapshot(
-            title: course.title,
-            sections: initialSections,
-            selectedSectionID: initialSectionID
-        )
-
-        // UndoManager 변경 시 undoCount를 갱신해 SwiftUI View가 재렌더링되도록 한다.
-        let center = NotificationCenter.default
-        let names: [NSNotification.Name] = [.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
-                                             .NSUndoManagerDidOpenUndoGroup, .NSUndoManagerDidCloseUndoGroup]
-        notificationObservers = names.map { name in
-            center.addObserver(forName: name, object: undoManager, queue: .main) { [weak self] _ in
-                self?.undoCount &+= 1
-            }
-        }
     }
 
     /// allTrackPoints 캐시. trackSegments 의 identity(개수+각 구간 길이+첫/끝 좌표)로 무효화.
@@ -63,8 +60,8 @@ final class CourseEditorDraft {
     @ObservationIgnored private var _allTrackPointsCache: [TrackPoint] = []
     @ObservationIgnored private var _allTrackPointsSignature: String = "invalid"
 
-    /// 전체 트랙포인트 (모든 구간 이어붙임, 구간 이음새 중복 제거 후 cumKm 재계산).
-    /// `CourseRecord.allTrackPoints`와 동일한 규칙.
+    /// 선택한 섹션의 트랙포인트 (모든 구간 이어붙임, 구간 이음새 중복 제거 후 cumKm 재계산).
+    /// `CourseSection.trackPoints`와 동일한 규칙.
     ///
     /// 매 SwiftUI body 평가마다 재계산되면 5k+ 포인트에서 심각한 낭비.
     /// trackSegments 시그니처가 바뀔 때만 재계산한다.
@@ -104,21 +101,18 @@ final class CourseEditorDraft {
                 parts.append("0")
                 continue
             }
-            // 고도 채우기는 좌표를 그대로 두고 ele만 바꾸므로 끝점 고도 유무도 넣는다.
+            // 고도 채우기는 좌표를 그대로 두고 ele만 바꾸므로 고도 유무와 합도 넣는다.
+            var elevated = 0
+            var eleSum = 0.0
+            for point in seg {
+                if let ele = point.ele { elevated += 1; eleSum += ele }
+            }
             parts.append(String(
-                format: "%d:%.6f,%.6f→%.6f,%.6f:%d%d",
-                seg.count, first.lat, first.lon, last.lat, last.lon,
-                first.ele == nil ? 0 : 1, last.ele == nil ? 0 : 1
+                format: "%d:%.6f,%.6f→%.6f,%.6f:%d:%.2f",
+                seg.count, first.lat, first.lon, last.lat, last.lon, elevated, eleSum
             ))
         }
         return parts.joined(separator: "|")
-    }
-
-    /// 현재 draft 상태를 문서 모델에 반영한다.
-    func commit(to course: CourseRecord) {
-        course.sections = sections
-        course.temporaryHiddenOverrides = [:]
-        course.title = normalizedTitle
     }
 
     var normalizedTitle: String {
@@ -129,8 +123,13 @@ final class CourseEditorDraft {
         !normalizedTitle.isEmpty
     }
 
-    var hasChanges: Bool {
-        title != initialSnapshot.title || sections != initialSnapshot.sections
+    // MARK: - 문서 반영
+
+    /// 지금 상태를 문서의 코스에 반영한다. 창 제목·공유 이미지·3D·파일 저장이 모두 이 값을 읽는다.
+    private func syncToCourse() {
+        guard let course else { return }
+        if course.sections != sections { course.sections = sections }
+        if hasValidTitle, course.title != normalizedTitle { course.title = normalizedTitle }
     }
 
     // MARK: - Snapshot undo
@@ -151,22 +150,34 @@ final class CourseEditorDraft {
         selectedSectionID = sections.contains { $0.id == s.selectedSectionID }
             ? s.selectedSectionID
             : sections[0].id
+        syncToCourse()
     }
 
-    /// 변경 전 snapshot을 받아 undo/redo 쌍을 등록한다.
-    private func registerUndo(before old: Snapshot, actionName: String) {
+    /// 변경 전 snapshot을 받아 문서에 반영하고 실행 취소에 올린다.
+    /// `coalescingKey`가 같은 변경이 잇달아 오면(1초 안) 실행 취소 한 번으로 묶는다.
+    private func registerUndo(before old: Snapshot, actionName: String, coalescingKey: String? = nil) {
+        syncToCourse()
+        guard let undoManager else { return }
+        let now = Date()
+        if let coalescingKey, coalescingKey == lastUndoKey, now.timeIntervalSince(lastUndoTime) < 1,
+           undoManager.canUndo, !undoManager.canRedo {
+            // 앞서 올린 실행 취소가 이미 처음 상태를 들고 있다.
+            lastUndoTime = now
+            return
+        }
+        lastUndoKey = coalescingKey
+        lastUndoTime = now
+        registerRestore(of: old, actionName: actionName)
+    }
+
+    /// 실행 취소하면 `snapshot`으로 되돌리고, 그 직전 상태로 돌아가는 다시 실행을 올린다.
+    private func registerRestore(of snapshot: Snapshot, actionName: String) {
+        guard let undoManager else { return }
         undoManager.registerUndo(withTarget: self) { draft in
-            let redo = draft.takeSnapshot()
-            draft.restore(old)
-            draft.undoManager.registerUndo(withTarget: draft) { d in
-                let reundo = d.takeSnapshot()
-                d.restore(redo)
-                d.undoManager.registerUndo(withTarget: d) { dd in
-                    dd.restore(reundo)
-                }
-                d.undoManager.setActionName(actionName)
-            }
-            draft.undoManager.setActionName(actionName)
+            let current = draft.takeSnapshot()
+            draft.lastUndoKey = nil
+            draft.restore(snapshot)
+            draft.registerRestore(of: current, actionName: actionName)
         }
         undoManager.setActionName(actionName)
     }
@@ -193,6 +204,7 @@ final class CourseEditorDraft {
         let old = takeSnapshot()
         sections[selectedSectionIndex].routePoints.append(rp)
         sections[selectedSectionIndex].legs.append(CourseLeg(kind: .routed, trackPoints: segment))
+        markDrawnLegs(since: old)
         registerUndo(before: old, actionName: "RoutePoint 추가")
     }
 
@@ -223,6 +235,7 @@ final class CourseEditorDraft {
                 sections[selectedSectionIndex].legs.remove(at: segIdx)
             }
         }
+        markDrawnLegs(since: old)
         registerUndo(before: old, actionName: "RoutePoint 삭제")
     }
 
@@ -230,11 +243,13 @@ final class CourseEditorDraft {
         let old = takeSnapshot()
         sections[selectedSectionIndex].routePoints[idx] = newRP
         replaceLegTrackPoints(updatedSegments)
+        markDrawnLegs(since: old)
         registerUndo(before: old, actionName: "RoutePoint 이동")
     }
 
     // MARK: - CuePoint 변경
 
+    /// 선택한 섹션에 큐를 더한다. `cue`의 거리는 그 섹션 시작 기준이다.
     func appendCuePoint(_ cue: CourseCuePoint) {
         let old = takeSnapshot()
         sections[selectedSectionIndex].cuePoints.append(cue)
@@ -242,18 +257,33 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "큐시트 추가")
     }
 
-    func removeCuePoints(at offsets: IndexSet) {
+    /// 어느 섹션에 있든 ID로 찾아 지운다.
+    func removeCuePoints(ids: Set<UUID>) {
+        guard sections.contains(where: { $0.cuePoints.contains { ids.contains($0.id) } }) else { return }
         let old = takeSnapshot()
-        sections[selectedSectionIndex].cuePoints.remove(atOffsets: offsets)
+        for index in sections.indices {
+            sections[index].cuePoints.removeAll { ids.contains($0.id) }
+        }
         registerUndo(before: old, actionName: "큐시트 삭제")
     }
 
+    /// 큐가 속한 섹션을 찾아 바꾼다. `cue`의 거리는 그 섹션 시작 기준이다.
     func updateCuePoint(_ cue: CourseCuePoint) {
-        guard let idx = cuePoints.firstIndex(where: { $0.id == cue.id }) else { return }
+        guard let location = cueLocation(id: cue.id) else { return }
         let old = takeSnapshot()
-        sections[selectedSectionIndex].cuePoints[idx] = cue
-        sections[selectedSectionIndex].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
+        sections[location.sectionIndex].cuePoints[location.cueIndex] = cue
+        sections[location.sectionIndex].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         registerUndo(before: old, actionName: "큐시트 수정")
+    }
+
+    /// 큐가 들어 있는 섹션과 그 안에서의 위치.
+    func cueLocation(id: UUID) -> (sectionIndex: Int, cueIndex: Int)? {
+        for sectionIndex in sections.indices {
+            if let cueIndex = sections[sectionIndex].cuePoints.firstIndex(where: { $0.id == id }) {
+                return (sectionIndex, cueIndex)
+            }
+        }
+        return nil
     }
 
     // MARK: - 섹션 변경
@@ -299,7 +329,28 @@ final class CourseEditorDraft {
               sections[index].colorHex != hex else { return }
         let old = takeSnapshot()
         sections[index].colorHex = hex
-        registerUndo(before: old, actionName: "섹션 색 변경")
+        registerUndo(before: old, actionName: "섹션 색 변경", coalescingKey: "color:\(id)")
+    }
+
+    /// 섹션 선의 불투명도를 바꾼다. 코스에 저장된다.
+    func setSectionOpacity(_ id: UUID, opacity: Double) {
+        let value = CourseSection.clampedOpacity(opacity)
+        guard let index = sections.firstIndex(where: { $0.id == id }),
+              sections[index].opacity != value else { return }
+        let old = takeSnapshot()
+        sections[index].opacity = value
+        registerUndo(before: old, actionName: "섹션 투명도 변경", coalescingKey: "opacity:\(id)")
+    }
+
+    /// 투명도가 기본값(1)이 아닌 섹션이 있는지.
+    var hasCustomSectionOpacity: Bool { sections.contains { $0.opacity != 1 } }
+
+    /// 모든 섹션의 투명도를 기본값으로 되돌린다.
+    func resetSectionOpacities() {
+        guard hasCustomSectionOpacity else { return }
+        let old = takeSnapshot()
+        for index in sections.indices { sections[index].opacity = 1 }
+        registerUndo(before: old, actionName: "섹션 투명도 되돌리기")
     }
 
     /// 모든 섹션의 색을 한 가지로 맞춘다.
@@ -352,6 +403,9 @@ final class CourseEditorDraft {
         section.isHidden ? 0 : section.distanceKm
     }
 
+    /// 섹션마다의 길이(km). `sections`와 같은 순서이고 가린 섹션도 제 길이를 가진다.
+    var sectionDistancesKm: [Double] { derived.distancesKm }
+
     /// 파일 등에서 가져온 섹션들을 선택한 섹션 바로 뒤에 순서대로 넣고, 넣은 첫 섹션을 선택한다.
     func insertSections(_ newSections: [CourseSection]) {
         guard let first = newSections.first else { return }
@@ -388,22 +442,32 @@ final class CourseEditorDraft {
 
     /// 선택한 섹션이 가려져 있으면 폭이 0인 범위가 된다.
     var selectedSectionCourseRangeKm: ClosedRange<Double> {
-        let start = selectedSectionCourseStartKm
-        return start ... (start + courseDistanceKm(of: sections[selectedSectionIndex]))
+        return courseRangeKm(forSectionAt: selectedSectionIndex)
+    }
+
+    /// 섹션이 코스 누적 거리에서 차지하는 범위. 가린 섹션은 폭이 0이다.
+    func courseRangeKm(forSectionAt index: Int) -> ClosedRange<Double> {
+        let start = courseStartKm(forSectionAt: index)
+        let length = sections[index].isHidden ? 0 : derived.distancesKm[index]
+        return start ... (start + length)
     }
 
     func courseStartKm(forSectionAt index: Int) -> Double {
         guard index > 0 else { return 0 }
-        return sections.prefix(index).reduce(0) { $0 + courseDistanceKm(of: $1) }
+        let distances = derived.distancesKm
+        var start = 0.0
+        for i in 0 ..< min(index, sections.count) where !sections[i].isHidden { start += distances[i] }
+        return start
     }
 
     /// 코스 누적 거리가 속한 (가리지 않은) 섹션의 인덱스.
     func sectionIndex(containingCourseDistanceKm distanceKm: Double) -> Int? {
         guard distanceKm >= 0 else { return nil }
         let lastVisibleIndex = sections.lastIndex { !$0.isHidden }
+        let distances = derived.distancesKm
         var start = 0.0
         for index in sections.indices where !sections[index].isHidden {
-            let end = start + sections[index].distanceKm
+            let end = start + distances[index]
             if distanceKm >= start,
                distanceKm < end || (index == lastVisibleIndex && distanceKm <= end) {
                 return index
@@ -528,60 +592,82 @@ final class CourseEditorDraft {
         return false
     }
 
-    var allCourseTrackPoints: [TrackPoint] {
-        var result: [TrackPoint] = []
-        var offset = 0.0
-        for section in sections where !section.isHidden {
-            for point in section.trackPoints {
-                result.append(TrackPoint(
-                    lat: point.lat, lon: point.lon, ele: point.ele, time: point.time,
-                    cumKm: offset + point.cumKm
-                ))
-            }
-            offset += section.distanceKm
-        }
-        return result
+    // MARK: - 코스 전체 기준 값
+
+    /// 코스 전체(가리지 않은 섹션) 기준으로 미리 계산해 둔 값. `sections`가 바뀌면 버린다.
+    /// 화면이 다시 그려질 때마다(마우스가 움직일 때마다) 읽히므로 매번 만들지 않는다.
+    private struct Derived {
+        var distancesKm: [Double] = []
+        var sectionTrackPoints: [[TrackPoint]] = []
+        var trackPoints: [TrackPoint] = []
+        var cuePoints: [CourseCuePoint] = []
     }
 
-    var allCourseSectionTrackPoints: [[TrackPoint]] {
+    @ObservationIgnored private var derivedCache: Derived?
+
+    private var derived: Derived {
+        // `sections`를 읽어 두어야 이 값을 쓰는 뷰가 섹션 변경을 따라온다.
+        let sections = sections
+        if let derivedCache { return derivedCache }
+        var result = Derived()
         var offset = 0.0
-        return sections.filter { !$0.isHidden }.map { section in
-            let points = section.trackPoints.map { point in
+        for section in sections {
+            let points = section.trackPoints
+            let lengthKm = points.last?.cumKm ?? 0
+            result.distancesKm.append(lengthKm)
+            guard !section.isHidden else { continue }
+            let shifted = points.map { point in
                 TrackPoint(
                     lat: point.lat, lon: point.lon, ele: point.ele, time: point.time,
                     cumKm: offset + point.cumKm
                 )
             }
-            offset += section.distanceKm
-            return points
+            result.sectionTrackPoints.append(shifted)
+            result.trackPoints.append(contentsOf: shifted)
+            result.cuePoints.append(contentsOf: section.cuePoints.map { cue in
+                var copy = cue
+                copy.distanceMeters += offset * 1000
+                return copy
+            })
+            offset += lengthKm
         }
+        result.cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
+        derivedCache = result
+        return result
     }
+
+    /// 가리지 않은 섹션을 이은 트랙. 거리는 코스 전체 기준이다.
+    var allCourseTrackPoints: [TrackPoint] { derived.trackPoints }
+
+    var allCourseSectionTrackPoints: [[TrackPoint]] { derived.sectionTrackPoints }
 
     /// `allCourseSectionTrackPoints`와 같은 순서의 섹션 이름.
     var allCourseSectionNames: [String] {
         sections.filter { !$0.isHidden }.map(\.name)
     }
 
-    var allCourseCuePoints: [CourseCuePoint] {
-        var result: [CourseCuePoint] = []
-        var offsetMeters = 0.0
-        for section in sections where !section.isHidden {
-            result.append(contentsOf: section.cuePoints.map { cue in
-                var copy = cue
-                copy.distanceMeters += offsetMeters
-                return copy
-            })
-            offsetMeters += section.distanceKm * 1000
-        }
-        return result.sorted { $0.distanceMeters < $1.distanceMeters }
-    }
+    /// 가리지 않은 섹션의 큐를 거리 순으로 모은 것. 거리는 코스 전체 기준이다.
+    var allCourseCuePoints: [CourseCuePoint] { derived.cuePoints }
 
     // MARK: - 고도 채우기
 
-    /// 고도가 하나라도 빠진 leg. OSRM 경로·직선 구간·고도 없는 가져오기 파일이 여기에 걸린다.
+    /// 이번에 새로 그린 leg 가운데 고도가 하나라도 빠진 것. OSRM 경로·직선 구간이 여기에 걸린다.
+    /// 파일을 열 때부터 고도가 없던 leg는 채우지 않는다(섹션의 고도 새로고침으로 채운다).
     var legsMissingElevation: [CourseLeg] {
-        sections.flatMap(\.legs).filter { leg in
-            leg.trackPoints.contains { $0.ele == nil }
+        guard !legIDsAwaitingElevation.isEmpty else { return [] }
+        return sections.flatMap(\.legs).filter { leg in
+            legIDsAwaitingElevation.contains(leg.id) && leg.trackPoints.contains { $0.ele == nil }
+        }
+    }
+
+    /// 선택한 섹션에서 `old` 뒤로 새로 생겼거나 형상이 바뀐 leg를 고도 채우기 대상으로 표시한다.
+    private func markDrawnLegs(since old: Snapshot) {
+        let before = Dictionary(
+            old.sections.flatMap(\.legs).map { ($0.id, $0.trackPoints) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for leg in sections[selectedSectionIndex].legs where before[leg.id] != leg.trackPoints {
+            legIDsAwaitingElevation.insert(leg.id)
         }
     }
 
@@ -596,14 +682,15 @@ final class CourseEditorDraft {
     /// 조회한 고도를 leg에 넣는다. 그사이 형상이 바뀐 leg는 건너뛴다.
     /// 사용자 편집이 아니므로 undo에 올리지 않는다.
     func applyFilledElevations(_ filled: [UUID: [TrackPointCodable]]) {
-        replaceElevations(filled)
+        if replaceElevations(filled) { syncToCourse() }
+        legIDsAwaitingElevation.subtract(filled.keys)
     }
 
     /// 새로고침한 고도로 leg의 고도를 덮어쓴다. 사용자가 고른 동작이라 undo에 올린다.
-    func applyRefreshedElevations(_ refreshed: [UUID: [TrackPointCodable]]) {
+    func applyRefreshedElevations(_ refreshed: [UUID: [TrackPointCodable]], actionName: String = "고도 새로고침") {
         let old = takeSnapshot()
         guard replaceElevations(refreshed) else { return }
-        registerUndo(before: old, actionName: "고도 새로고침")
+        registerUndo(before: old, actionName: actionName)
     }
 
     /// 형상이 그대로인 leg의 트랙포인트를 바꾼다. 바뀐 것이 있으면 true.

@@ -184,14 +184,14 @@ struct CourseEditorView: View {
     private struct SectionLayoutKey: Equatable {
         var ids: [UUID]
         var distancesKm: [Double]
-        var hidden: [Bool]
+        var inCourse: [Bool]
     }
 
     private var sectionLayoutKey: SectionLayoutKey {
         SectionLayoutKey(
             ids: draft.sections.map(\.id),
             distancesKm: draft.sectionDistancesKm,
-            hidden: draft.sections.map(\.isHidden)
+            inCourse: draft.sections.map(\.isCourse)
         )
     }
 
@@ -297,7 +297,7 @@ struct CourseEditorView: View {
                 CuePointEditSheet(
                     cue: draft.sections[location.sectionIndex].cuePoints[location.cueIndex],
                     trackPoints: draft.sections[location.sectionIndex].trackPoints,
-                    measuresFromSectionStart: draft.sections.filter { !$0.isHidden }.count > 1,
+                    measuresFromSectionStart: draft.sections.filter(\.isCourse).count > 1,
                     onSave: { updated in
                         draft.updateCuePoint(updated)
                         selectedCueIDs = [updated.id]
@@ -538,7 +538,10 @@ struct CourseEditorView: View {
             ContentUnavailableView {
                 Label("고도 데이터 없음", systemImage: "chart.xyaxis.line")
             } description: {
-                Text("경로를 추가하면 고도 그래프가 표시됩니다.")
+                // 경로는 있지만 모두 코스에서 뺀 경우는 따로 알려 준다.
+                Text(draft.sections.contains { !$0.isCourse && !$0.trackPoints.isEmpty }
+                     ? "코스에 넣은 섹션이 없습니다."
+                     : "경로를 추가하면 고도 그래프가 표시됩니다.")
             }
             // 안내문은 제 글자 폭만 차지하므로, 넓혀 두지 않으면 위아래 분할 전체가 그 폭으로 줄어든다.
             // 높이는 고도 그래프가 들어설 만큼만 잡아, 빈 코스에서도 지도가 나머지를 다 쓰게 한다.
@@ -679,11 +682,11 @@ struct CourseEditorView: View {
         surfaceStatus = status
     }
 
-    /// 고도 그래프에 섹션 색을 칠할 구간. 가린 섹션은 코스 거리에 들지 않으므로 뺀다.
+    /// 고도 그래프에 섹션 색을 칠할 구간. 코스에서 뺀 섹션은 코스 거리에 들지 않으므로 뺀다.
     private func elevationSectionBands() -> [ElevationSectionBand] {
         draft.sections.indices.compactMap { index in
             let section = draft.sections[index]
-            guard !section.isHidden else { return nil }
+            guard section.isCourse else { return nil }
             let start = draft.courseStartKm(forSectionAt: index)
             return ElevationSectionBand(
                 rangeKm: start ... (start + draft.sectionDistancesKm[index]),
@@ -1462,13 +1465,13 @@ private struct CourseEditorCuesheetSidebar: View {
                 Text(formatRouteDistance(draft.sectionDistancesKm[index]))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .strikethrough(section.isHidden)
-                    .opacity(section.isHidden ? 0.6 : 1)
+                    .strikethrough(!section.isCourse)
+                    .opacity(section.isCourse ? 1 : 0.6)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(section.isHidden || draft.sectionDistancesKm[index] <= 0)
-            .help(section.isHidden ? "" : "이 섹션을 구간으로 선택")
+            .disabled(!section.isCourse || draft.sectionDistancesKm[index] <= 0)
+            .help(section.isCourse ? "이 섹션을 구간으로 선택" : "")
 
             elevationRefreshMenu(for: section)
         }
@@ -1534,13 +1537,20 @@ private struct CourseEditorCuesheetSidebar: View {
                   systemImage: section.isHidden ? "eye" : "eye.slash")
         }
 
+        Toggle(isOn: Binding(
+            get: { section.isCourse },
+            set: { _ in draft.toggleSectionCourse(section.id) }
+        )) {
+            Label("코스에 포함", systemImage: "checkmark.square")
+        }
+
         Button {
             draft.selectSection(section.id)
             onSelectSectionRange(draft.courseRangeKm(forSectionAt: index))
         } label: {
             Label("이 섹션을 구간으로 선택", systemImage: "arrow.left.and.right")
         }
-        .disabled(section.isHidden || draft.sectionDistancesKm[index] <= 0)
+        .disabled(!section.isCourse || draft.sectionDistancesKm[index] <= 0)
 
         Menu {
             ElevationSourceMenuItems { source in
@@ -1929,9 +1939,9 @@ private struct CourseEditorCueInspectorView: View {
         let cues = sortedCues
         let totalKm = pts.last?.cumKm ?? 0
         let elevation = courseElevationStats(pts)
-        let visibleSections = draft.sections.filter { !$0.isHidden }
-        let totalGain = visibleSections.reduce(0) { $0 + $1.elevationGainM }
-        let totalLoss = visibleSections.reduce(0) { $0 + $1.elevationLossM }
+        let courseSections = draft.sections.filter(\.isCourse)
+        let totalGain = courseSections.reduce(0) { $0 + $1.elevationGainM }
+        let totalLoss = courseSections.reduce(0) { $0 + $1.elevationLossM }
         let activeIndex = draft.selectedSectionIndex
         let activeSection = draft.sections[activeIndex]
         let activeKm = draft.sectionDistancesKm[activeIndex]
@@ -1982,7 +1992,7 @@ private struct CourseEditorCueInspectorView: View {
 
             section(title: "선택한 섹션", icon: "square.stack.3d.up") {
                 infoRow("이름", value: activeSection.displayName(at: activeIndex)
-                    + (activeSection.isHidden ? " (가림)" : ""))
+                    + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
                 infoRow("거리", value: formatKm(activeKm))
                 infoRow("획득고도", value: formatEle(activeSection.elevationGainM), valueColor: .red)
                 infoRow("누적 하강", value: formatEle(activeSection.elevationLossM), valueColor: .blue)

@@ -308,11 +308,22 @@ final class CourseEditorDraft {
     /// 선택한 섹션이 가려져 있으면 맵에서 편집할 수 없다.
     var isSelectedSectionHidden: Bool { sections[selectedSectionIndex].isHidden }
 
+    /// 선택한 섹션이 코스에 들어 있는지. 빠진 섹션은 코스 거리를 차지하지 않는다.
+    var isSelectedSectionInCourse: Bool { sections[selectedSectionIndex].isCourse }
+
     func toggleSectionHidden(_ id: UUID) {
         guard let index = sections.firstIndex(where: { $0.id == id }) else { return }
         let old = takeSnapshot()
         sections[index].isHidden.toggle()
         registerUndo(before: old, actionName: sections[index].isHidden ? "섹션 가리기" : "섹션 보이기")
+    }
+
+    /// 코스에 넣거나 뺀다. 가린 섹션을 넣으면 함께 보이게 한다(`CourseSection.isCourse`).
+    func toggleSectionCourse(_ id: UUID) {
+        guard let index = sections.firstIndex(where: { $0.id == id }) else { return }
+        let old = takeSnapshot()
+        sections[index].isCourse.toggle()
+        registerUndo(before: old, actionName: sections[index].isCourse ? "코스에 넣기" : "코스에서 빼기")
     }
 
     func renameSection(_ id: UUID, to newName: String) {
@@ -398,12 +409,12 @@ final class CourseEditorDraft {
         }
     }
 
-    /// 가린 섹션은 코스 누적 거리에 포함하지 않는다.
+    /// 코스에서 뺀 섹션은 코스 누적 거리에 포함하지 않는다.
     private func courseDistanceKm(of section: CourseSection) -> Double {
-        section.isHidden ? 0 : section.distanceKm
+        section.isCourse ? section.distanceKm : 0
     }
 
-    /// 섹션마다의 길이(km). `sections`와 같은 순서이고 가린 섹션도 제 길이를 가진다.
+    /// 섹션마다의 길이(km). `sections`와 같은 순서이고 코스에서 뺀 섹션도 제 길이를 가진다.
     var sectionDistancesKm: [Double] { derived.distancesKm }
 
     /// 파일 등에서 가져온 섹션들을 선택한 섹션 바로 뒤에 순서대로 넣고, 넣은 첫 섹션을 선택한다.
@@ -440,15 +451,15 @@ final class CourseEditorDraft {
         courseStartKm(forSectionAt: selectedSectionIndex)
     }
 
-    /// 선택한 섹션이 가려져 있으면 폭이 0인 범위가 된다.
+    /// 선택한 섹션이 코스에서 빠져 있으면 폭이 0인 범위가 된다.
     var selectedSectionCourseRangeKm: ClosedRange<Double> {
         return courseRangeKm(forSectionAt: selectedSectionIndex)
     }
 
-    /// 섹션이 코스 누적 거리에서 차지하는 범위. 가린 섹션은 폭이 0이다.
+    /// 섹션이 코스 누적 거리에서 차지하는 범위. 코스에서 뺀 섹션은 폭이 0이다.
     func courseRangeKm(forSectionAt index: Int) -> ClosedRange<Double> {
         let start = courseStartKm(forSectionAt: index)
-        let length = sections[index].isHidden ? 0 : derived.distancesKm[index]
+        let length = sections[index].isCourse ? derived.distancesKm[index] : 0
         return start ... (start + length)
     }
 
@@ -456,20 +467,20 @@ final class CourseEditorDraft {
         guard index > 0 else { return 0 }
         let distances = derived.distancesKm
         var start = 0.0
-        for i in 0 ..< min(index, sections.count) where !sections[i].isHidden { start += distances[i] }
+        for i in 0 ..< min(index, sections.count) where sections[i].isCourse { start += distances[i] }
         return start
     }
 
-    /// 코스 누적 거리가 속한 (가리지 않은) 섹션의 인덱스.
+    /// 코스 누적 거리가 속한 (코스에 넣은) 섹션의 인덱스.
     func sectionIndex(containingCourseDistanceKm distanceKm: Double) -> Int? {
         guard distanceKm >= 0 else { return nil }
-        let lastVisibleIndex = sections.lastIndex { !$0.isHidden }
+        let lastCourseIndex = sections.lastIndex(where: \.isCourse)
         let distances = derived.distancesKm
         var start = 0.0
-        for index in sections.indices where !sections[index].isHidden {
+        for index in sections.indices where sections[index].isCourse {
             let end = start + distances[index]
             if distanceKm >= start,
-               distanceKm < end || (index == lastVisibleIndex && distanceKm <= end) {
+               distanceKm < end || (index == lastCourseIndex && distanceKm <= end) {
                 return index
             }
             start = end
@@ -478,7 +489,7 @@ final class CourseEditorDraft {
     }
 
     func selectedSectionLocalDistanceKm(forCourseDistanceKm distanceKm: Double) -> Double? {
-        guard !isSelectedSectionHidden else { return nil }
+        guard isSelectedSectionInCourse else { return nil }
         let range = selectedSectionCourseRangeKm
         guard distanceKm >= range.lowerBound - 0.000_001,
               distanceKm <= range.upperBound + 0.000_001 else { return nil }
@@ -616,7 +627,7 @@ final class CourseEditorDraft {
             let points = section.trackPoints
             let lengthKm = points.last?.cumKm ?? 0
             result.distancesKm.append(lengthKm)
-            guard !section.isHidden else { continue }
+            guard section.isCourse else { continue }
             let shifted = points.map { point in
                 TrackPoint(
                     lat: point.lat, lon: point.lon, ele: point.ele, time: point.time,
@@ -637,17 +648,17 @@ final class CourseEditorDraft {
         return result
     }
 
-    /// 가리지 않은 섹션을 이은 트랙. 거리는 코스 전체 기준이다.
+    /// 코스에 넣은 섹션을 이은 트랙. 거리는 코스 전체 기준이다.
     var allCourseTrackPoints: [TrackPoint] { derived.trackPoints }
 
     var allCourseSectionTrackPoints: [[TrackPoint]] { derived.sectionTrackPoints }
 
     /// `allCourseSectionTrackPoints`와 같은 순서의 섹션 이름.
     var allCourseSectionNames: [String] {
-        sections.filter { !$0.isHidden }.map(\.name)
+        sections.filter(\.isCourse).map(\.name)
     }
 
-    /// 가리지 않은 섹션의 큐를 거리 순으로 모은 것. 거리는 코스 전체 기준이다.
+    /// 코스에 넣은 섹션의 큐를 거리 순으로 모은 것. 거리는 코스 전체 기준이다.
     var allCourseCuePoints: [CourseCuePoint] { derived.cuePoints }
 
     // MARK: - 고도 채우기

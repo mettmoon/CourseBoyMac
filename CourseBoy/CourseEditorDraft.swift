@@ -416,20 +416,6 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "모든 섹션 색 변경")
     }
 
-    /// `List.onMove`와 같은 규약(이동할 오프셋들, 원래 배열 기준 목적지)으로 순서를 바꾼다.
-    /// 순서는 주행 순서이자 레이어 순서다.
-    func moveSections(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var reordered = sections
-        let moving = source.map { reordered[$0] }
-        let insertAt = destination - source.filter { $0 < destination }.count
-        for index in source.sorted(by: >) { reordered.remove(at: index) }
-        reordered.insert(contentsOf: moving, at: min(max(insertAt, 0), reordered.count))
-        guard reordered.map(\.id) != sections.map(\.id) else { return }
-        let old = takeSnapshot()
-        sections = reordered
-        registerUndo(before: old, actionName: "섹션 순서 변경")
-    }
-
     /// 섹션을 바로 뒤에 복제하고 복제본을 선택한다. 내부 ID는 모두 새로 만든다.
     func duplicateSection(_ id: UUID) {
         guard let index = sections.firstIndex(where: { $0.id == id }) else { return }
@@ -469,24 +455,6 @@ final class CourseEditorDraft {
         Self.assignMissingColors(in: &sections)
         selectedSectionID = first.id
         registerUndo(before: old, actionName: "파일에서 섹션 추가")
-    }
-
-    func deleteSelectedSection() {
-        let old = takeSnapshot()
-        let index = selectedSectionIndex
-        if sections.count == 1 {
-            let empty = CourseSection(
-                id: sections[0].id,
-                name: sections[0].name,
-                colorHex: sections[0].colorHex
-            )
-            sections = [empty]
-            selectedSectionID = empty.id
-        } else {
-            sections.remove(at: index)
-            selectedSectionID = sections[min(index, sections.count - 1)].id
-        }
-        registerUndo(before: old, actionName: "섹션 삭제")
     }
 
     var selectedSectionCourseStartKm: Double {

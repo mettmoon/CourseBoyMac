@@ -10,8 +10,6 @@ struct CourseDocumentView: View {
 
     @State private var showing3D = false
     @State private var showingShare = false
-    /// 지도에 참고로 함께 그리는 다른 코스 파일들. 이 창에서만 유지한다.
-    @State private var referenceRoutes: [CourseReferenceRoute] = []
     /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @State private var selectedImageLayerID: UUID?
     @State private var registeredRecentFileURL: URL?
@@ -21,10 +19,7 @@ struct CourseDocumentView: View {
         CourseEditorView(
             course: document.course,
             draft: document.editor,
-            referenceRoutes: $referenceRoutes,
             selectedImageLayerID: $selectedImageLayerID,
-            onImageLayersEdit: { applyImageLayersEdit($0) },
-            fileURL: fileURL,
             onShare: { showingShare = true },
             onShow3D: { showing3D = true }
         )
@@ -52,16 +47,6 @@ struct CourseDocumentView: View {
                 canShare: !document.course.allTrackPoints.isEmpty,
                 canCopySegmentInfo: !document.course.segmentSnapshots.isEmpty
             )
-        )
-    }
-
-    /// 코스 화면에서 바꾼 이미지 레이어를 문서에 반영하고 실행 취소에 올린다.
-    private func applyImageLayersEdit(_ edit: CourseImageLayerEdit) {
-        // 섹션과 같은 실행 취소 기록에 올라야 레이어 순서와 함께 되돌릴 수 있다.
-        document.editor.setImageLayers(
-            edit.layers,
-            actionName: edit.actionName,
-            coalescingKey: edit.coalescingKey
         )
     }
 

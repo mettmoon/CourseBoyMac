@@ -5,8 +5,6 @@ import MapKit
 final class RouteDirectionPolyline: MKPolyline {
     /// 그린 섹션들 가운데 몇 번째 섹션의 조각인지. 섹션별 투명도를 찾는 데 쓴다.
     var sectionIndex = 0
-    /// 참고 코스의 조각이면 그 코스의 ID.
-    var referenceRouteID: UUID?
 
     static func make(_ coordinates: [CLLocationCoordinate2D]) -> RouteDirectionPolyline {
         RouteDirectionPolyline(coordinates: coordinates, count: coordinates.count)
@@ -24,7 +22,7 @@ final class RouteDirectionRenderer: MKOverlayRenderer {
 
     /// 화살표를 얹을 경로 선의 두께(pt).
     private let routeLineWidth: CGFloat
-    /// 화살표 투명도. 섹션·참고 코스의 선 투명도를 따라간다.
+    /// 화살표 투명도. 섹션의 선 투명도를 따라간다.
     var opacity: CGFloat = 1
 
     private let polyline: MKPolyline

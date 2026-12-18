@@ -70,14 +70,8 @@ struct CourseEditorView: View {
     @ObservedObject var course: CourseRecord
     /// 문서가 들고 있는 편집 상태.
     var draft: CourseEditorDraft
-    /// 지도에 참고로 함께 그리는 다른 코스 파일들.
-    @Binding var referenceRoutes: [CourseReferenceRoute]
     /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @Binding var selectedImageLayerID: UUID?
-    /// 이미지 레이어 목록을 바꿨을 때 호출한다. 문서에 반영하고 실행 취소에 올린다.
-    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)?
-    /// 이 코스의 파일. 자기 자신은 참고 코스로 넣지 않는다.
-    var fileURL: URL?
     var onShare: () -> Void = {}
     var onShow3D: () -> Void = {}
     @Environment(\.undoManager) private var undoManager
@@ -381,13 +375,13 @@ struct CourseEditorView: View {
         return startIndex == endIndex ? startIndex : nil
     }
 
-    /// 지도에서 끌어 바꾼(또는 지도가 처음 자리를 잡아 준) 이미지 레이어를 문서에 반영한다.
+    /// 지도에서 끌어 바꾼(또는 지도가 처음 자리를 잡아 준) 이미지 레이어를 반영하고 실행 취소에 올린다.
     private func commitImageLayerFromMap(_ layer: CourseImageLayer) {
         var layers = draft.imageLayers
         guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
         let actionName = layers[index].isPlaced ? "이미지 조절" : "이미지 배치"
         layers[index] = layer
-        onImageLayersEdit?(CourseImageLayerEdit(layers: layers, actionName: actionName))
+        draft.setImageLayers(layers, actionName: actionName)
     }
 
     // MARK: - 우측 인스펙터
@@ -460,8 +454,7 @@ struct CourseEditorView: View {
                         showsCues: showsCuesheet,
                         imageLayers: draft.imageLayers,
                         selectedImageLayerID: selectedImageLayerID,
-                        onImageLayerChange: onImageLayersEdit == nil ? nil : { commitImageLayerFromMap($0) },
-                        referenceRoutes: referenceRoutes,
+                        onImageLayerChange: { commitImageLayerFromMap($0) },
                         routingProfile: routingChoice,
                         toolState: toolState,
                         editTool: toolState.tool,
@@ -2507,8 +2500,6 @@ struct CourseEditMapView: NSViewRepresentable {
     var selectedImageLayerID: UUID? = nil
     /// 지도에서 이미지 레이어의 자리·크기·회전을 바꿨을 때 호출한다.
     var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
-    /// 참고로 함께 그리는 다른 코스들. 숨긴 코스는 그리지 않는다.
-    var referenceRoutes: [CourseReferenceRoute] = []
     var routingProfile: RouteRoutingChoice = .defaultChoice
     /// 클릭 동작을 정하는 편집 도구와 키 상태. 클릭 시점의 스페이스·option 상태를 읽는다.
     var toolState: CourseEditToolState
@@ -2621,7 +2612,6 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onBladeSplit = onBladeSplit
         context.coordinator.syncTool(in: map, tool: editTool, cursor: toolCursor)
         context.coordinator.refresh()
-        context.coordinator.syncReferenceRoutes(referenceRoutes, in: map)
         context.coordinator.syncSectionOpacities(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
         context.coordinator.arrangeLayers(in: map)
@@ -2661,7 +2651,6 @@ struct CourseEditMapView: NSViewRepresentable {
         private var directionSectionIDs: [UUID] = []
         weak var mapView: MKMapView?
         let imageManipulator = CourseImageLayerManipulator()
-        private let referenceOverlays = ReferenceRouteOverlays()
         private var unpavedOverlay: CourseUnpavedMultiPolyline?
         /// 보이는 섹션마다 하나씩 얹는 진행 방향 화살표.
         private var directionPolylines: [RouteDirectionPolyline] = []
@@ -2734,8 +2723,6 @@ struct CourseEditMapView: NSViewRepresentable {
 
             // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
-            // 참고 코스 경로도 함께 걷어 냈으므로 syncReferenceRoutes가 다시 얹게 한다.
-            referenceOverlays.forgetOverlays()
             unpavedOverlay = nil
             appliedUnpavedRuns = nil
             let routeAnns = map.annotations.compactMap { $0 as? RoutePointAnnotation }
@@ -2833,23 +2820,11 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        // MARK: 외부파일
-
-        /// 참고 코스 경로를 코스 선 위, 진행 방향 화살표 아래에 엇갈린 점선으로 그린다.
-        func syncReferenceRoutes(_ routes: [CourseReferenceRoute], in map: MKMapView) {
-            referenceOverlays.sync(
-                routes,
-                in: map,
-                above: map.overlays.filter { $0 is SegmentPolyline },
-                fitsAdded: true
-            )
-        }
-
         /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 스페이스 화면 이동, 줌 드래그가 먼저다.
         // MARK: 레이어 순서
 
         /// 이미지와 섹션 선(그 섹션의 진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
-        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 비포장·참고 코스·구간 선택 같은 표시는 그 위에 남는다.
+        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 비포장·구간 선택 같은 표시는 그 위에 남는다.
         /// 이미 순서가 맞으면 아무것도 하지 않는다.
         func arrangeLayers(in map: MKMapView) {
             let level = map.overlays(in: .aboveRoads)
@@ -2873,8 +2848,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
             let managed = level.filter { overlay in
                 if overlay is CourseImageOverlay || overlay is SegmentPolyline { return true }
-                if let direction = overlay as? RouteDirectionPolyline { return direction.referenceRouteID == nil }
-                return false
+                return overlay is RouteDirectionPolyline
             }
             guard !managed.elementsEqual(desired, by: { $0 === $1 }) else { return }
 
@@ -3816,22 +3790,9 @@ struct CourseEditMapView: NSViewRepresentable {
                 return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
             }
             if let direction = overlay as? RouteDirectionPolyline {
-                if let id = direction.referenceRouteID {
-                    let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: 3)
-                    renderer.opacity = referenceOverlays.color(for: id)?.alphaComponent ?? 1
-                    return renderer
-                }
                 let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: routeLineWidth)
                 renderer.opacity = directionOpacity(for: direction)
                 return renderer
-            }
-            if let reference = overlay as? ReferenceRoutePolyline {
-                let r = MKPolylineRenderer(polyline: reference)
-                r.strokeColor = reference.color
-                r.lineWidth = 3
-                r.lineJoin = .round
-                reference.applyDash(to: r)
-                return r
             }
             if let poly = overlay as? RangeSelectionPolyline {
                 let r = MKPolylineRenderer(polyline: poly)
@@ -3850,8 +3811,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 }
                 r.lineCap = .round; r.lineJoin = .round
                 if let slot = poly.dashSlot {
-                    // 코스에서 뺀 섹션: 가는 엇갈린 점선(예전 참고 코스와 같은 모양).
-                    let dash = ReferenceRoutePolyline.dashLength
+                    // 코스에서 뺀 섹션: 가는 엇갈린 점선.
+                    let dash = SegmentPolyline.dashLength
                     let period = dash * CGFloat(poly.dashSlotCount + 1)
                     r.lineWidth = 3
                     r.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(period - dash))]
@@ -3993,6 +3954,9 @@ final class SegmentPolyline: MKPolyline {
     var dashSlot: Int?
     /// 함께 보이는, 코스에서 뺀 섹션 수.
     var dashSlotCount = 1
+
+    /// 코스에서 뺀 섹션 점선 한 칸의 화면 길이(pt).
+    static let dashLength: CGFloat = 4
 }
 
 extension SectionPalette {

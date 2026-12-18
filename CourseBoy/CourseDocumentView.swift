@@ -15,7 +15,6 @@ struct CourseDocumentView: View {
     /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @State private var selectedImageLayerID: UUID?
     @State private var registeredRecentFileURL: URL?
-    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         // 보기와 편집이 한 화면이다. 바꾼 내용은 곧바로 문서에 반영되고 실행 취소할 수 있다.
@@ -58,9 +57,9 @@ struct CourseDocumentView: View {
 
     /// 코스 화면에서 바꾼 이미지 레이어를 문서에 반영하고 실행 취소에 올린다.
     private func applyImageLayersEdit(_ edit: CourseImageLayerEdit) {
-        document.setImageLayers(
+        // 섹션과 같은 실행 취소 기록에 올라야 레이어 순서와 함께 되돌릴 수 있다.
+        document.editor.setImageLayers(
             edit.layers,
-            undoManager: undoManager,
             actionName: edit.actionName,
             coalescingKey: edit.coalescingKey
         )

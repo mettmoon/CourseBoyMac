@@ -366,6 +366,7 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     /// 섹션과 이미지를 섞은 레이어 목록의 순서(id). 앞쪽일수록 지도에서 위에 그린다.
     /// 섹션끼리의 순서는 언제나 `sections` 순서(주행 순서)와 같다. 읽을 때는 `orderedLayerIDs`를 쓴다.
+    /// 코스 창에서는 `CourseEditorDraft`가 이 값을 고친다.
     @Published var layerOrder: [UUID] = []
 
     /// `layerOrder`를 지금의 섹션·이미지에 맞춰 정리한 순서.
@@ -380,7 +381,9 @@ final class CourseRecord: ObservableObject, Identifiable {
     /// 레이어 순서를 섹션·이미지 목록에 맞춘다.
     /// - 없는 id와 겹친 id는 뺀다.
     /// - 섹션 자리는 그대로 두고 그 자리에 `sectionIDs`를 차례로 채운다. 섹션끼리의 순서는 `sectionIDs`가 정한다.
-    /// - 순서에 없던 섹션은 마지막 섹션 자리 바로 뒤에, 순서에 없던 이미지는 맨 뒤(지도에서 맨 아래)에 붙인다.
+    /// - 순서에 없던 섹션은 `sectionIDs`에서 바로 앞 섹션의 자리 뒤에(첫 섹션이면 첫 섹션 자리 앞에) 끼운다.
+    ///   나누거나 복제한 섹션이 원래 섹션 바로 아래에 오게 하려는 것이다.
+    /// - 순서에 없던 이미지는 맨 뒤(지도에서 맨 아래)에 붙인다.
     ///   순서가 비어 있으면(예전 파일) 섹션 다음에 이미지가 오므로 이미지가 모든 섹션 밑에 깔린다.
     static func normalizedLayerOrder(_ order: [UUID], sectionIDs: [UUID], imageIDs: [UUID]) -> [UUID] {
         let sectionSet = Set(sectionIDs)
@@ -390,21 +393,24 @@ final class CourseRecord: ObservableObject, Identifiable {
             (sectionSet.contains(id) || imageSet.contains(id)) && seen.insert(id).inserted
         }
 
-        let sectionSlotCount = slots.filter { sectionSet.contains($0) }.count
-        if sectionSlotCount < sectionIDs.count {
-            let insertAt = (slots.lastIndex { sectionSet.contains($0) }).map { $0 + 1 } ?? 0
-            // 자리 표시로만 쓰므로 어떤 섹션 id든 상관없다. 아래에서 차례로 바꿔 채운다.
-            let placeholders = Array(repeating: sectionIDs[0], count: sectionIDs.count - sectionSlotCount)
-            slots.insert(contentsOf: placeholders, at: insertAt)
+        for (index, id) in sectionIDs.enumerated() where !seen.contains(id) {
+            let insertAt: Int
+            if index > 0, let previous = slots.firstIndex(of: sectionIDs[index - 1]) {
+                insertAt = previous + 1
+            } else {
+                insertAt = slots.firstIndex { sectionSet.contains($0) } ?? 0
+            }
+            slots.insert(id, at: insertAt)
+            seen.insert(id)
         }
 
+        // 섹션 자리를 `sectionIDs` 순서로 다시 채워 섹션끼리의 순서를 맞춘다.
         var nextSection = sectionIDs.makeIterator()
         for index in slots.indices where sectionSet.contains(slots[index]) {
             if let id = nextSection.next() { slots[index] = id }
         }
 
-        let placedImages = Set(slots.filter { imageSet.contains($0) })
-        slots.append(contentsOf: imageIDs.filter { !placedImages.contains($0) })
+        slots.append(contentsOf: imageIDs.filter { !seen.contains($0) })
         return slots
     }
 

@@ -201,11 +201,7 @@ struct CourseEditorView: View {
         NavigationSplitView {
             CourseEditorCuesheetSidebar(
                 draft: draft,
-                referenceRoutes: $referenceRoutes,
-                imageLayers: draft.imageLayers,
                 selectedImageLayerID: $selectedImageLayerID,
-                onImageLayersEdit: onImageLayersEdit,
-                fileURL: fileURL,
                 hasSurface: surfaceStatus?.analysis != nil,
                 selectedCueIDs: $selectedCueIDs,
                 onEditCue: { editingCueID = $0 },
@@ -1116,17 +1112,12 @@ private struct RouteEnginePicker: View {
 // MARK: - CourseEditorCuesheetSidebar
 
 /// 코스 창 좌측 사이드바.
-/// 위에서부터 섹션 목록, 외부파일(지도에 겹쳐 보는 다른 코스 파일·이미지) 목록, 큐시트를 차례로 둔다.
-/// 큐시트는 가리지 않은 모든 섹션의 큐를 코스 거리 순서로 보여 준다.
+/// 위에서부터 레이어 목록(섹션과 지도에 까는 이미지), 큐시트를 차례로 둔다.
+/// 큐시트는 코스에 넣은 모든 섹션의 큐를 코스 거리 순서로 보여 준다.
 private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
-    /// 지도에 참고로 함께 그리는 다른 코스 파일들.
-    @Binding var referenceRoutes: [CourseReferenceRoute]
-    /// 지도 밑에 깔아 보는 이미지들과 지도에서 조절 중인 이미지.
-    var imageLayers: [CourseImageLayer] = []
+    /// 지도에서 조절 중인 이미지.
     @Binding var selectedImageLayerID: UUID?
-    var onImageLayersEdit: ((CourseImageLayerEdit) -> Void)? = nil
-    var fileURL: URL? = nil
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     @Binding var selectedCueIDs: Set<UUID>
@@ -1146,6 +1137,8 @@ private struct CourseEditorCuesheetSidebar: View {
     @State private var newName = ""
     @State private var newType = "Generic"
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
+    /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
+    @State private var selectedLayerIDs: Set<UUID> = []
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
     @FocusState private var isRenameFieldFocused: Bool
@@ -1156,17 +1149,7 @@ private struct CourseEditorCuesheetSidebar: View {
         let elevationProgress = RouteElevationProgress(trackPoints: pts)
 
         VStack(spacing: 0) {
-            sectionList
-
-            Divider()
-
-            CourseReferenceSectionView(
-                references: $referenceRoutes,
-                hostFileURL: fileURL,
-                imageLayers: imageLayers,
-                selectedImageLayerID: $selectedImageLayerID,
-                onImageLayersEdit: onImageLayersEdit
-            )
+            layerList
 
             Divider()
 
@@ -1182,7 +1165,10 @@ private struct CourseEditorCuesheetSidebar: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .help("선택한 섹션에 큐시트 항목 추가")
+                .disabled(!draft.isSelectedSectionInCourse)
+                .help(draft.isSelectedSectionInCourse
+                      ? "선택한 섹션에 큐시트 항목 추가"
+                      : "코스에 넣은 섹션에만 큐시트 항목을 추가할 수 있습니다")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1257,8 +1243,8 @@ private struct CourseEditorCuesheetSidebar: View {
         .sheet(item: $sectionImportCandidates) { candidates in
             CourseSectionImportPicker(
                 candidates: candidates,
-                onAdd: { sections in
-                    insertImportedSections(sections)
+                onAdd: { sections, includeInCourse in
+                    insertImportedSections(sections, includeInCourse: includeInCourse)
                     sectionImportCandidates = nil
                 },
                 onCancel: { sectionImportCandidates = nil }
@@ -1266,60 +1252,33 @@ private struct CourseEditorCuesheetSidebar: View {
         }
     }
 
-    /// csb·tcx·gpx 파일을 골라 그 안의 섹션을 넣는다. 섹션이 하나면 바로 넣고, 여러 개면 고르게 한다.
-    private func addSectionsFromFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = CourseSectionImporter.readableContentTypes
-        panel.prompt = "추가"
-        panel.message = "섹션을 가져올 CSB, TCX, GPX 파일을 선택하세요"
+    // MARK: 레이어 목록
 
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    /// 레이어 목록에서 지금 고른 것 가운데 아직 남아 있는 것.
+    private var currentLayerSelection: Set<UUID> {
+        selectedLayerIDs.intersection(draft.layerIDs)
+    }
 
-        do {
-            let sections = try CourseSectionImporter.sections(from: url)
-            switch sections.count {
-            case 0:
-                showSectionImportError("이 파일에는 추가할 섹션이 없습니다.", detail: url.lastPathComponent)
-            case 1:
-                insertImportedSections(sections)
-            default:
-                sectionImportCandidates = CourseSectionImportCandidates(
-                    fileName: url.lastPathComponent,
-                    sections: sections
-                )
+    /// 목록에서 고르면 새로 고른 섹션을 편집 대상(경로점·큐 추가)으로 삼는다.
+    private var layerSelection: Binding<Set<UUID>> {
+        Binding(
+            get: { selectedLayerIDs },
+            set: { newValue in
+                let added = newValue.subtracting(selectedLayerIDs)
+                selectedLayerIDs = newValue
+                let target = draft.sections.first { added.contains($0.id) }
+                    ?? (newValue.contains(draft.selectedSectionID) ? nil : draft.sections.first { newValue.contains($0.id) })
+                if let target { draft.selectSection(target.id) }
             }
-        } catch {
-            showSectionImportError("파일에서 섹션을 불러올 수 없습니다.", detail: error.localizedDescription)
-        }
+        )
     }
 
-    /// 확인 없이 바로 지운다. 실행 취소(⌘Z)로 되돌릴 수 있다.
-    private func deleteSelectedSection() {
-        draft.deleteSelectedSection()
-    }
-
-    private func insertImportedSections(_ sections: [CourseSection]) {
-        draft.insertSections(sections)
-    }
-
-    private func showSectionImportError(_ message: String, detail: String) {
-        NSSound.beep()
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.informativeText = detail
-        alert.alertStyle = .warning
-        alert.runModal()
-    }
-
-    private var sectionList: some View {
+    private var layerList: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("섹션")
+                Text("레이어")
                     .font(.subheadline.bold())
-                Text("\(draft.sections.count)개")
+                Text("\(draft.layerIDs.count)개")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1333,13 +1292,12 @@ private struct CourseEditorCuesheetSidebar: View {
                     .help("섹션 투명도를 기본값으로 되돌리기")
                 }
                 Menu {
-                    // 여러 섹션을 고를 수 있게 되기 전까지는 늘 꺼져 있다(레이어 목록에서 여러 개 선택).
                     Button {
-                        draft.mergeSections(ids: [draft.selectedSectionID])
+                        mergeLayers(currentLayerSelection)
                     } label: {
                         Label("섹션 합치기", systemImage: "arrow.triangle.merge")
                     }
-                    .disabled(!draft.canMergeSections(ids: [draft.selectedSectionID]))
+                    .disabled(!draft.canMergeSections(ids: currentLayerSelection))
 
                     Button {
                         draft.duplicateSection(draft.selectedSectionID)
@@ -1350,9 +1308,9 @@ private struct CourseEditorCuesheetSidebar: View {
                     Divider()
 
                     Button(role: .destructive) {
-                        deleteSelectedSection()
+                        deleteSelectedLayers()
                     } label: {
-                        Label("섹션 삭제", systemImage: "trash")
+                        Label("삭제", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -1367,9 +1325,9 @@ private struct CourseEditorCuesheetSidebar: View {
                         Label("빈 섹션 추가", systemImage: "plus")
                     }
                     Button {
-                        addSectionsFromFile()
+                        addFiles()
                     } label: {
-                        Label("파일에서 섹션 추가…", systemImage: "doc.badge.plus")
+                        Label("파일 추가…", systemImage: "doc.badge.plus")
                     }
                 } label: {
                     Image(systemName: "plus")
@@ -1377,45 +1335,81 @@ private struct CourseEditorCuesheetSidebar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("섹션 추가")
+                .help("섹션이나 파일(코스 파일·이미지) 추가")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            // 레이어 리스트: 아래에 있는 섹션일수록 맵에서 위에 그려지고, 순서는 곧 주행 순서다.
-            List(selection: sectionSelection) {
-                ForEach(Array(draft.sections.enumerated()), id: \.element.id) { index, section in
-                    sectionRow(index: index, section: section)
-                        .tag(section.id)
+            // 위에 있는 레이어일수록 지도에서 위에 그려진다. 섹션끼리의 순서는 곧 주행 순서다.
+            // 여러 개를 고르면(⌘·⇧ 클릭) 합치거나 한꺼번에 지울 수 있다.
+            List(selection: layerSelection) {
+                ForEach(draft.layers) { layer in
+                    layerRow(layer)
+                        .tag(layer.id)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 6))
                         .listRowSeparator(.hidden)
-                        .contextMenu { sectionContextMenu(index: index, section: section) }
                 }
                 .onMove { source, destination in
-                    draft.moveSections(fromOffsets: source, toOffset: destination)
+                    draft.moveLayers(fromOffsets: source, toOffset: destination)
                 }
             }
-            // 섹션을 고른 상태에서 delete 키를 누르면 바로 지운다(⌘Z로 되돌릴 수 있다).
-            .onDeleteCommand { deleteSelectedSection() }
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                layerContextMenu(ids)
+            }
+            // 고른 상태에서 delete 키를 누르면 바로 지운다(⌘Z로 되돌릴 수 있다).
+            .onDeleteCommand { deleteSelectedLayers() }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, Self.sectionRowHeight)
-            .frame(height: min(CGFloat(draft.sections.count) * Self.sectionRowHeight + 10, 190))
+            .frame(height: min(CGFloat(draft.layerIDs.count) * Self.sectionRowHeight + 10, 240))
             .padding(.bottom, 6)
+        }
+        .onAppear { selectedLayerIDs = [draft.selectedSectionID] }
+        // 지도 등에서 다른 섹션을 고르면 목록 선택도 그 섹션 하나로 맞춘다.
+        .onChange(of: draft.selectedSectionID) { _, id in
+            if !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
         }
     }
 
     private static let sectionRowHeight: CGFloat = 28
+    /// 섹션 줄의 코스 체크 칸 너비. 이미지 줄은 그만큼 비워 눈 버튼 열을 맞춘다.
+    private static let courseCheckboxWidth: CGFloat = 16
 
-    private var sectionSelection: Binding<UUID?> {
-        Binding(
-            get: { draft.selectedSectionID },
-            set: { if let id = $0 { draft.selectSection(id) } }
-        )
+    @ViewBuilder
+    private func layerRow(_ layer: CourseLayer) -> some View {
+        switch layer {
+        case .section(let section, let index):
+            sectionRow(index: index, section: section)
+        case .image(let image):
+            HStack(spacing: 6) {
+                Color.clear.frame(width: Self.courseCheckboxWidth)
+                CourseImageLayerRow(
+                    layer: image,
+                    isAdjusting: selectedImageLayerID == image.id,
+                    onChange: { updated, actionName, key in updateImageLayer(updated, actionName, key) },
+                    onToggleAdjust: {
+                        selectedImageLayerID = selectedImageLayerID == image.id ? nil : image.id
+                    },
+                    onRelink: { relinkImageLayer(image) },
+                    onRemove: { deleteLayers([image.id]) }
+                )
+            }
+            .frame(height: Self.sectionRowHeight)
+        }
     }
 
     private func sectionRow(index: Int, section: CourseSection) -> some View {
         HStack(spacing: 6) {
+            // 코스 체크: 켜진 섹션만 고도 그래프·거리·큐시트·내보내기에 들어간다.
+            Toggle("", isOn: Binding(
+                get: { section.isCourse },
+                set: { _ in draft.toggleSectionCourse(section.id) }
+            ))
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .frame(width: Self.courseCheckboxWidth)
+            .help(section.isCourse ? "코스에서 빼기" : section.isHidden ? "코스에 넣기(섹션도 보이게 함)" : "코스에 넣기")
+
             Button {
                 draft.toggleSectionHidden(section.id)
             } label: {
@@ -1425,7 +1419,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(section.isHidden ? "섹션 보이기" : "섹션 가리기")
+            .help(section.isHidden ? "섹션 보이기" : "섹션 가리기(코스에서도 빠짐)")
 
             // 경로 색 바. 경사도 방식은 색을 고를 수 없고 투명도만 바꾼다. 색과 투명도는 코스에 저장된다.
             RouteLineStyleButton(
@@ -1477,6 +1471,171 @@ private struct CourseEditorCuesheetSidebar: View {
             elevationRefreshMenu(for: section)
         }
         .frame(height: Self.sectionRowHeight)
+    }
+
+    /// 한 줄이면 그 줄의 메뉴, 여러 줄이면 합치기·삭제.
+    @ViewBuilder
+    private func layerContextMenu(_ ids: Set<UUID>) -> some View {
+        if ids.count == 1, let id = ids.first,
+           let index = draft.sections.firstIndex(where: { $0.id == id }) {
+            sectionContextMenu(index: index, section: draft.sections[index])
+        } else if ids.count == 1, let id = ids.first,
+                  let image = draft.imageLayers.first(where: { $0.id == id }) {
+            Button {
+                relinkImageLayer(image)
+            } label: {
+                Label("이미지 다시 연결…", systemImage: "link")
+            }
+            Divider()
+            Button(role: .destructive) {
+                deleteLayers([id])
+            } label: {
+                Label("삭제", systemImage: "trash")
+            }
+        } else if ids.count > 1 {
+            Button {
+                mergeLayers(ids)
+            } label: {
+                Label("섹션 합치기", systemImage: "arrow.triangle.merge")
+            }
+            .disabled(!draft.canMergeSections(ids: ids))
+            Divider()
+            Button(role: .destructive) {
+                deleteLayers(ids)
+            } label: {
+                Label("\(ids.count)개 삭제", systemImage: "trash")
+            }
+        }
+    }
+
+    private func mergeLayers(_ ids: Set<UUID>) {
+        draft.mergeSections(ids: ids)
+        selectedLayerIDs = [draft.selectedSectionID]
+    }
+
+    /// 고른 레이어를 지운다. 고른 것이 없으면 편집 중인 섹션을 지운다.
+    private func deleteSelectedLayers() {
+        let ids = currentLayerSelection
+        deleteLayers(ids.isEmpty ? [draft.selectedSectionID] : ids)
+    }
+
+    /// 확인 없이 바로 지운다. 실행 취소(⌘Z)로 되돌릴 수 있다.
+    private func deleteLayers(_ ids: Set<UUID>) {
+        if let adjusting = selectedImageLayerID, ids.contains(adjusting) { selectedImageLayerID = nil }
+        draft.deleteLayers(ids: ids)
+        selectedLayerIDs = [draft.selectedSectionID]
+    }
+
+    // MARK: 파일 추가
+
+    /// 코스 파일(csb·tcx·gpx)과 이미지를 함께 고른다.
+    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 파일 하나에 섹션이 여러 개면 고르게 한다.
+    /// 이미지는 맨 위 이미지 위에 넣고 바로 지도에서 맞출 수 있게 고른다.
+    private func addFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = CourseSectionImporter.readableContentTypes + [.image]
+        panel.prompt = "추가"
+        panel.message = "추가할 코스 파일(CSB·TCX·GPX)이나 이미지를 고르세요"
+
+        guard panel.runModal() == .OK else { return }
+
+        var images: [CourseImageLayer] = []
+        var courseFiles: [(name: String, sections: [CourseSection])] = []
+        var failed: [String] = []
+        for url in panel.urls {
+            if CourseImageLayer.isImageFile(url) {
+                if let layer = CourseImageLayer.make(from: url) {
+                    images.append(layer)
+                } else {
+                    failed.append(url.lastPathComponent)
+                }
+                continue
+            }
+            do {
+                let sections = try CourseSectionImporter.sections(from: url)
+                if sections.isEmpty {
+                    failed.append("\(url.lastPathComponent): 추가할 섹션이 없습니다")
+                } else {
+                    courseFiles.append((url.lastPathComponent, sections))
+                }
+            } catch {
+                failed.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+
+        if !images.isEmpty {
+            draft.setImageLayers(images + draft.imageLayers, actionName: "이미지 추가")
+            selectedImageLayerID = images.first?.id
+        }
+
+        if courseFiles.count == 1, courseFiles[0].sections.count > 1 {
+            sectionImportCandidates = CourseSectionImportCandidates(
+                fileName: courseFiles[0].name,
+                sections: courseFiles[0].sections
+            )
+        } else {
+            insertImportedSections(courseFiles.flatMap(\.sections), includeInCourse: false)
+        }
+
+        if !failed.isEmpty {
+            showSectionImportError("파일을 불러올 수 없습니다.", detail: failed.joined(separator: "\n"))
+        }
+    }
+
+    private func insertImportedSections(_ sections: [CourseSection], includeInCourse: Bool) {
+        guard !sections.isEmpty else { return }
+        draft.insertSections(sections.map { section in
+            var copy = section
+            copy.isCourse = includeInCourse
+            return copy
+        })
+        selectedLayerIDs = [draft.selectedSectionID]
+    }
+
+    private func showSectionImportError(_ message: String, detail: String) {
+        NSSound.beep()
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.alertStyle = .warning
+        alert.runModal()
+    }
+
+    // MARK: 이미지 레이어
+
+    private func updateImageLayer(_ updated: CourseImageLayer, _ actionName: String, _ coalescingKey: String?) {
+        var layers = draft.imageLayers
+        guard let index = layers.firstIndex(where: { $0.id == updated.id }) else { return }
+        layers[index] = updated
+        draft.setImageLayers(layers, actionName: actionName, coalescingKey: coalescingKey)
+    }
+
+    /// 옮겼거나 지운 이미지 파일을 다시 고른다. 배치는 그대로 두고 비율만 새 그림에 맞춘다.
+    private func relinkImageLayer(_ layer: CourseImageLayer) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "연결"
+        panel.message = "‘\(layer.name)’ 이미지 파일을 고르세요.\n이전 위치: \(layer.filePath)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let fresh = CourseImageLayer.make(from: url) else {
+            NSSound.beep()
+            return
+        }
+        var updated = layer
+        updated.filePath = fresh.filePath
+        updated.bookmark = fresh.bookmark
+        updated.name = fresh.name
+        updated.aspect = fresh.aspect
+        if let image = CourseImageLayerStore.shared.image(for: fresh) {
+            CourseImageLayerStore.shared.store(image, for: updated)
+        }
+        updateImageLayer(updated, "이미지 다시 연결", nil)
     }
 
     /// 섹션 오른쪽 끝의 고도 새로고침 버튼. 누르면 고도를 받아 올 소스를 고른다.
@@ -1579,8 +1738,7 @@ private struct CourseEditorCuesheetSidebar: View {
         Divider()
 
         Button(role: .destructive) {
-            draft.selectSection(section.id)
-            deleteSelectedSection()
+            deleteLayers([section.id])
         } label: {
             Label("삭제", systemImage: "trash")
         }
@@ -3315,11 +3473,14 @@ struct CourseEditMapView: NSViewRepresentable {
                 )
                 menu.addItem(splitItem)
 
-                let cueItem = NSMenuItem(title: "큐시트 추가하기",
-                                         action: #selector(addCueFromMenu(_:)), keyEquivalent: "")
-                cueItem.target = self
-                cueItem.representedObject = CueMenuInfo(snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm)
-                menu.addItem(cueItem)
+                // 큐시트는 코스에 넣은 섹션에만 더한다.
+                if draft.isSelectedSectionInCourse {
+                    let cueItem = NSMenuItem(title: "큐시트 추가하기",
+                                             action: #selector(addCueFromMenu(_:)), keyEquivalent: "")
+                    cueItem.target = self
+                    cueItem.representedObject = CueMenuInfo(snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm)
+                    menu.addItem(cueItem)
+                }
                 menu.addItem(.separator())
             }
 

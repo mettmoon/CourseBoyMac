@@ -43,6 +43,8 @@ struct CourseSectionImportCandidates: Identifiable {
     let id = UUID()
     let fileName: String
     let sections: [CourseSection]
+    /// 끌어다 놓아 넣을 때 고른 섹션을 넣을 레이어 목록 자리. 없으면 고른 섹션 뒤에 넣는다.
+    var layerIndex: Int? = nil
 }
 
 /// 파일에 섹션이 여러 개일 때 넣을 섹션을 고르는 시트. 처음에는 모두 골라 둔다.

@@ -77,8 +77,8 @@ struct MapStylePicker: View {
             if let routeColor {
                 Section("경로 색") {
                     ForEach(RouteColorMode.allCases) { mode in
-                        // 섹션이 없는 경로에서는 섹션 색이 곧 기본색이다.
-                        Toggle(mode == .section ? "기본" : mode.label, isOn: Binding(
+                        // 섹션이 없는 경로에서는 단일색상이 곧 기본색이다.
+                        Toggle(mode == .solid ? "기본" : mode.label, isOn: Binding(
                             get: { routeColor.wrappedValue == mode },
                             set: { if $0 { routeColor.wrappedValue = mode } }
                         ))

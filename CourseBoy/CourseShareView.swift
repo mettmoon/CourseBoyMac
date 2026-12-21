@@ -27,8 +27,7 @@ final class CourseShareViewModel: ObservableObject {
         if !snapshot.hasElevation {
             options.outputMode = .mapOnly
         }
-        // 코스 화면에서 고른 경로 색과 노면 표시로 시작한다. 여기서 바꿔도 코스 화면 설정은 그대로 둔다.
-        options.routeColorMode = RouteColorMode.stored
+        // 경로 색은 섹션마다 고른 방식으로, 노면 표시는 코스 화면 설정으로 시작한다. 여기서 바꿔도 코스는 그대로 둔다.
         options.showsMapSurface = RouteColorMode.storedShowsSurface
         self.options = options
         loadSurface(course.allTrackPoints)
@@ -261,8 +260,9 @@ struct CourseShareView: View {
                     }
 
                     Picker("경로 색", selection: $model.options.routeColorMode) {
+                        Text("레이어별").tag(RouteColorMode?.none)
                         ForEach(RouteColorMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
+                            Text(mode.label).tag(RouteColorMode?.some(mode))
                         }
                     }
                     if model.hasSurface {

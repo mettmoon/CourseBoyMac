@@ -391,9 +391,10 @@ private enum CourseShareMapRenderer {
     }
 
     /// 코스 화면 지도와 같은 규칙으로 코스 선을 칠한다. 섹션 순서대로 그려 뒤쪽 섹션이 위에 온다.
+    /// `colorMode`가 nil이면 섹션마다 고른 방식으로 칠한다.
     private static func drawRoute(
         snapshot: CourseShareSnapshot,
-        colorMode: RouteColorMode,
+        colorMode: RouteColorMode?,
         showsSurface: Bool,
         viewport: CourseShareMapViewport,
         size: CourseSharePixelSize,
@@ -427,14 +428,15 @@ private enum CourseShareMapRenderer {
 
         var colored: [(path: NSBezierPath, color: NSColor)] = []
         for (index, points) in snapshot.sectionTrackPoints.enumerated() where points.count >= 2 {
-            switch colorMode {
+            let mode = colorMode ?? (index < snapshot.sectionColorModes.count ? snapshot.sectionColorModes[index] : .solid)
+            switch mode {
             case .grade:
                 for run in RouteGradeColoring.runs(for: points) {
                     if let runPath = path(points[run.startIndex ... run.endIndex]) {
                         colored.append((runPath, run.band.color))
                     }
                 }
-            case .section:
+            case .solid:
                 if let sectionPath = path(points[...]) {
                     let color = index < snapshot.sectionColors.count
                         ? snapshot.sectionColors[index].nsColor

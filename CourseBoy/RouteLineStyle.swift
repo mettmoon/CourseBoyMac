@@ -24,9 +24,9 @@ struct RouteLineSwatch: View {
 }
 
 /// 선 모양 견본 버튼. 누르면 선 색과 투명도를 한곳에서 고르는 팝오버가 뜬다.
-/// `mode`를 주면 팝오버 맨 위에서 경로 색 방식(경사도·섹션 색)도 고른다.
+/// `mode`를 주면 팝오버 맨 위에서 경로 색 방식(경사도·단일색상)도 고른다.
 struct RouteLineStyleButton: View {
-    /// 코스 선을 칠하는 방식. 모든 섹션이 함께 쓰는 설정이다. nil이면 방식을 고르지 않는다.
+    /// 이 선을 칠하는 방식. 섹션마다 따로 정한다. nil이면 방식을 고르지 않는다.
     var mode: Binding<RouteColorMode>? = nil
     /// 비포장 구간에 점선을 그을지. 모든 섹션이 함께 쓰는 설정이다. nil이면(노면 정보 없음) 체크박스를 숨긴다.
     var showsSurface: Binding<Bool>? = nil
@@ -62,7 +62,7 @@ struct RouteLineStyleButton: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let mode {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("경로 색 (모든 섹션 공통)")
+                        Text("경로 색")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Picker("경로 색", selection: mode) {
@@ -73,7 +73,7 @@ struct RouteLineStyleButton: View {
                         .labelsHidden()
                         .pickerStyle(.segmented)
                         if let showsSurface {
-                            Toggle("노면 표시 (비포장 구간 점선)", isOn: showsSurface)
+                            Toggle("노면 표시 (비포장 구간 점선, 모든 섹션 공통)", isOn: showsSurface)
                         }
                     }
                 }

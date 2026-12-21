@@ -110,6 +110,10 @@ enum CoursePlanFileCoder {
             if let colorHex = nonEmpty(section.colorHex) {
                 sectionElement.addAttribute(attribute("color", colorHex))
             }
+            // 기본(단일색상)이 아닐 때만 쓴다.
+            if section.colorMode != .solid {
+                sectionElement.addAttribute(attribute("colorMode", section.colorMode.rawValue))
+            }
             if section.isHidden {
                 sectionElement.addAttribute(attribute("hidden", "true"))
             }
@@ -217,6 +221,7 @@ enum CoursePlanFileCoder {
             cuePoints: parseCuePoints(firstChild(of: element, named: "CuePoints")),
             name: nonEmpty(element.attribute(forName: "name")?.stringValue) ?? "",
             colorHex: nonEmpty(element.attribute(forName: "color")?.stringValue),
+            colorMode: element.attribute(forName: "colorMode")?.stringValue.flatMap(RouteColorMode.init(rawValue:)) ?? .solid,
             isHidden: isHidden,
             isCourse: isCourse,
             opacity: doubleAttribute(of: element, named: "opacity") ?? 1

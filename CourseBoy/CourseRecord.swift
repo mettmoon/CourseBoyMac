@@ -174,6 +174,8 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     var name: String = ""
     /// 맵에 그릴 색(`SectionPalette`의 hex). nil이면 편집을 시작할 때 자동으로 배정한다.
     var colorHex: String?
+    /// 선을 칠하는 방식. 단일색상이면 `colorHex`로, 경사도면 경사 색으로 칠한다. CSB에 저장한다.
+    var colorMode: RouteColorMode = .solid
     /// 가린 섹션은 맵에 그리지 않는다. 가리면 코스에서도 빠진다(`isCourse`는 꺼진다). CSB에는 그대로 저장한다.
     var isHidden: Bool = false {
         didSet { if isHidden { isCourse = false } }
@@ -195,6 +197,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         cuePoints: [CourseCuePoint] = [],
         name: String = "",
         colorHex: String? = nil,
+        colorMode: RouteColorMode = .solid,
         isHidden: Bool = false,
         isCourse: Bool = true,
         opacity: Double = 1
@@ -205,6 +208,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         self.cuePoints = cuePoints
         self.name = name
         self.colorHex = colorHex
+        self.colorMode = colorMode
         self.isHidden = isHidden
         self.isCourse = isCourse && !isHidden
         self.opacity = Self.clampedOpacity(opacity)
@@ -216,7 +220,7 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, routePoints, legs, cuePoints, name, colorHex, isHidden, isCourse, opacity
+        case id, routePoints, legs, cuePoints, name, colorHex, colorMode, isHidden, isCourse, opacity
     }
 
     init(from decoder: Decoder) throws {
@@ -227,6 +231,8 @@ struct CourseSection: Codable, Identifiable, Sendable, Equatable {
         cuePoints = try container.decode([CourseCuePoint].self, forKey: .cuePoints)
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex)
+        // 예전 데이터에는 값이 없다. 알 수 없는 값도 단일색상으로 읽는다.
+        colorMode = (try? container.decodeIfPresent(RouteColorMode.self, forKey: .colorMode)) ?? .solid
         isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
         // 예전 데이터에는 값이 없다. 그때 가린 섹션은 코스에서도 빠졌으므로 가림 여부로 정한다.
         let isCourse = try container.decodeIfPresent(Bool.self, forKey: .isCourse) ?? !isHidden
@@ -486,6 +492,11 @@ final class CourseRecord: ObservableObject, Identifiable {
         zip(sections, resolvedSectionColorHexes)
             .filter { $0.0.isCourse }
             .map { Optional($0.1) }
+    }
+
+    /// `courseSectionColorHexes`와 같은 순서의 섹션 색 방식.
+    var courseSectionColorModes: [RouteColorMode] {
+        courseSections.map(\.colorMode)
     }
 
     /// 모든 섹션의 색(`sections`와 같은 순서). 색이 없는 섹션은 팔레트에서 배정한다.

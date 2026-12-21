@@ -119,42 +119,41 @@ struct SurfaceShareBar: View {
 
 // MARK: - 경로 색
 
-/// 지도에서 코스 선을 칠하는 방식. 비포장 구간의 점선(노면 표시)은 방식과 따로 켜고 끈다.
-enum RouteColorMode: String, CaseIterable, Identifiable {
+/// 지도에서 코스 선을 칠하는 방식. 코스 화면에서는 섹션(레이어)마다 따로 정해 코스에 저장하고,
+/// 섹션이 없는 경로·세그먼트 화면에서는 앱 설정 하나로 정한다.
+/// 비포장 구간의 점선(노면 표시)은 방식과 따로 켜고 끈다.
+enum RouteColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
     /// 순간 경사도에 따라 칠한다.
     case grade
-    /// 섹션마다 정한 색(기본).
-    case section
+    /// 한 가지 색으로 칠한다(기본). 코스 화면에서는 섹션마다 고른 색이다.
+    case solid
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .grade: return "경사도"
-        case .section: return "섹션 색"
+        case .solid: return "단일색상"
         }
     }
 
+    /// 섹션이 없는 경로·세그먼트 화면의 경로 색 설정 키.
     static let storageKey = "routeColor.main"
     /// 비포장 구간에 흰 점선을 그을지 저장하는 키. 노면 정보가 있을 때만 긋는다.
     static let showsSurfaceStorageKey = "routeColor.showsSurface"
 
-    /// 지금 저장된 방식.
-    static var stored: RouteColorMode {
-        UserDefaults.standard.string(forKey: storageKey).flatMap(RouteColorMode.init(rawValue:)) ?? .section
-    }
     /// 지금 저장된 노면 표시 여부.
     static var storedShowsSurface: Bool {
         UserDefaults.standard.bool(forKey: showsSurfaceStorageKey)
     }
 
-    /// 예전의 `노면`·`단색` 방식으로 저장된 설정을 옮긴다. 노면은 섹션 색 + 노면 표시로, 단색은 섹션 색으로 바꾼다.
+    /// 예전 방식으로 저장된 설정을 옮긴다. `노면`은 단일색상 + 노면 표시로, `섹션 색`은 단일색상으로 바꾼다.
     static func migrateStoredValue(in defaults: UserDefaults = .standard) {
         guard let raw = defaults.string(forKey: storageKey), RouteColorMode(rawValue: raw) == nil else { return }
         if raw == "surface" {
             defaults.set(true, forKey: showsSurfaceStorageKey)
         }
-        defaults.set(RouteColorMode.section.rawValue, forKey: storageKey)
+        defaults.set(RouteColorMode.solid.rawValue, forKey: storageKey)
         defaults.removeObject(forKey: "routeColor.surfaceHex")
         defaults.removeObject(forKey: "routeColor.solidHex")
     }
@@ -171,7 +170,7 @@ enum RouteColorMode: String, CaseIterable, Identifiable {
         if drawsSurface { return 5 }
         switch self {
         case .grade: return 4
-        case .section: return 3
+        case .solid: return 3
         }
     }
 }

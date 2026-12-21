@@ -354,13 +354,13 @@ struct RouteMapView: View {
     var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
 
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
-    @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.section.rawValue
+    @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.solid.rawValue
 
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     private var routeColor: Binding<RouteColorMode> {
         Binding(
-            get: { RouteColorMode(rawValue: routeColorRaw) ?? .section },
+            get: { RouteColorMode(rawValue: routeColorRaw) ?? .solid },
             set: { routeColorRaw = $0.rawValue }
         )
     }
@@ -442,7 +442,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     /// 기본 지도 위에 덮을 사용자 지도 파일.
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
-    var routeColorMode: RouteColorMode = .section
+    var routeColorMode: RouteColorMode = .solid
     /// 노면 표시를 켰을 때의 노면 구간. 비포장 구간에 점선을 긋는다.
     var surfaceRuns: [CourseSurfaceAnalysis.Run]? = nil
 

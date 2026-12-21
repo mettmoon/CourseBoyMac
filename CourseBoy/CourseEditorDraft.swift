@@ -382,12 +382,23 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 이름 변경")
     }
 
+    /// 섹션 선의 색을 바꾼다. 경사도로 칠하던 섹션이면 단일색상으로 바꾼다.
     func setSectionColor(_ id: UUID, hex: String) {
         guard let index = sections.firstIndex(where: { $0.id == id }),
-              sections[index].colorHex != hex else { return }
+              sections[index].colorHex != hex || sections[index].colorMode != .solid else { return }
         let old = takeSnapshot()
         sections[index].colorHex = hex
+        sections[index].colorMode = .solid
         registerUndo(before: old, actionName: "섹션 색 변경", coalescingKey: "color:\(id)")
+    }
+
+    /// 섹션 선을 칠하는 방식(단일색상·경사도)을 바꾼다. 코스에 저장된다.
+    func setSectionColorMode(_ id: UUID, mode: RouteColorMode) {
+        guard let index = sections.firstIndex(where: { $0.id == id }),
+              sections[index].colorMode != mode else { return }
+        let old = takeSnapshot()
+        sections[index].colorMode = mode
+        registerUndo(before: old, actionName: "섹션 경로 색 방식 변경")
     }
 
     /// 섹션 선의 불투명도를 바꾼다. 코스에 저장된다.
@@ -411,11 +422,14 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 투명도 되돌리기")
     }
 
-    /// 모든 섹션의 색을 한 가지로 맞춘다.
+    /// 모든 섹션을 한 가지 색의 단일색상으로 맞춘다. 경사도로 칠하던 섹션도 단일색상으로 바꾼다.
     func setAllSectionColors(hex: String) {
-        guard sections.contains(where: { $0.colorHex != hex }) else { return }
+        guard sections.contains(where: { $0.colorHex != hex || $0.colorMode != .solid }) else { return }
         let old = takeSnapshot()
-        for index in sections.indices { sections[index].colorHex = hex }
+        for index in sections.indices {
+            sections[index].colorHex = hex
+            sections[index].colorMode = .solid
+        }
         registerUndo(before: old, actionName: "모든 섹션 색 변경")
     }
 

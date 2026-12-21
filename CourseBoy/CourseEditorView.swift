@@ -216,6 +216,10 @@ struct CourseEditorView: View {
                     InspectorToggleButton(isPresented: $isInspectorPresented)
                 }
         }
+        .onChange(of: toolState.tool) { _, tool in
+            // 경로 설정은 인스펙터에만 있으므로 경로 도구를 고르면 접힌 인스펙터를 편다.
+            if tool == .route { isInspectorPresented = true }
+        }
         .onChange(of: selectedCueIDs) { _, ids in
             syncRangeSelectionFromCueSelection(ids)
         }
@@ -381,8 +385,42 @@ struct CourseEditorView: View {
 
     // MARK: - 우측 인스펙터
 
+    /// 경로 도구를 고른 동안에는 인스펙터에 경로 엔진·프로필 설정만 보인다.
     @ViewBuilder
     private var inspectorPane: some View {
+        if toolState.tool == .route {
+            ScrollView { routeToolSection }
+        } else {
+            selectionInspectorPane
+        }
+    }
+
+    /// 경로 도구 설정: 경로 계산 엔진과 그 엔진의 프로필.
+    private var routeToolSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("경로", systemImage: CourseEditTool.route.symbol)
+                .font(.headline)
+            LabeledContent("엔진") {
+                RouteEnginePicker(selection: routeEngine, engines: availableEngines)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("프로필")
+                switch routeEngine.wrappedValue {
+                case .osrm: RouteProfilePicker(selection: routeProfile)
+                case .brouter: BRouterProfilePicker(selection: brouterProfile)
+                case .offline: OfflineProfilePicker(selection: offlineProfile)
+                }
+            }
+            Text(routeEngine.wrappedValue.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+    }
+
+    @ViewBuilder
+    private var selectionInspectorPane: some View {
         if rangeSelection != nil || pinnedDistanceKm != nil {
             VStack(spacing: 0) {
                 SelectionInspectorStack(
@@ -913,18 +951,6 @@ struct CourseEditorView: View {
             UndoRedoButtons()
         }
 
-        ToolbarItem {
-            RouteEnginePicker(selection: routeEngine, engines: availableEngines)
-        }
-
-        ToolbarItem {
-            switch routeEngine.wrappedValue {
-            case .osrm: RouteProfilePicker(selection: routeProfile)
-            case .brouter: BRouterProfilePicker(selection: brouterProfile)
-            case .offline: OfflineProfilePicker(selection: offlineProfile)
-            }
-        }
-
         ToolbarSpacer(.flexible)
 
         ToolbarItem(placement: .primaryAction) {
@@ -1042,7 +1068,7 @@ private struct RouteProfilePicker: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .fixedSize()
+        .frame(maxWidth: .infinity)
         .help("경로 계산 프로필")
     }
 }
@@ -1059,7 +1085,7 @@ private struct BRouterProfilePicker: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .fixedSize()
+        .frame(maxWidth: .infinity)
         .help("경로 계산 프로필")
     }
 }
@@ -1076,7 +1102,7 @@ private struct OfflineProfilePicker: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .fixedSize()
+        .frame(maxWidth: .infinity)
         .help("경로 계산 프로필")
     }
 }

@@ -38,11 +38,16 @@ struct ElevationChartView: View {
     var onTapDistance: ((Double) -> Void)? = nil
     /// 코스 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
     var toolState: CourseEditToolState? = nil
+    /// true면 그래프 높이를 고정하지 않고 받은 높이에 맞춰 늘이고 줄인다(분할 뷰 아래 칸).
+    /// 이때 커스텀 비율의 고도(pt/m) 값은 높이가 정하므로 고를 수 없다.
+    var fillsAvailableHeight: Bool = false
 
     @State private var scale: CGFloat = 1.0
     @State private var actualRowCount: Int = 0
     @State private var viewWidth: CGFloat = 0
     @State private var chartBodyHeight: CGFloat = 120
+    /// fillsAvailableHeight일 때 그래프 영역(툴바 아래)이 받은 높이.
+    @State private var availableChartHeight: CGFloat = 0
     @State private var showCustomPopover = false
     /// 가로 스크롤 위치. 구간 확대 시 정확한 x 오프셋으로 이동하는 데 쓴다.
     @State private var scrollPosition = ScrollPosition(edge: .leading)
@@ -189,17 +194,38 @@ struct ElevationChartView: View {
     private var stripH: CGFloat {
         visibleRowCount == 0 ? 0 : rowPad + CGFloat(visibleRowCount) * rowHeight + rowPad
     }
-    private var totalHeight: CGFloat { stripH + chartBodyHeight + axisLabelHeight + 16 }
+    private var totalHeight: CGFloat { stripH + bodyHeight + axisLabelHeight + Self.scrollIndicatorRoom }
+    /// 가로 스크롤 막대 자리.
+    private static let scrollIndicatorRoom: CGFloat = 16
+    private static let minimumBodyHeight: CGFloat = 20
+    /// 실제로 그리는 그래프 본문 높이. 받은 높이에 맞출 때는 마커 줄·눈금·스크롤 막대 자리를 뺀 나머지다.
+    private var bodyHeight: CGFloat {
+        guard fillsAvailableHeight, availableChartHeight > 0 else { return chartBodyHeight }
+        return max(Self.minimumBodyHeight,
+                   availableChartHeight - stripH - axisLabelHeight - Self.scrollIndicatorRoom)
+    }
     /// 그래프 아래 거리 눈금 레이블 자리. 레이블이 경사도 면·섹션 띠와 겹치지 않게 그래프 밖에 둔다.
     private let axisLabelHeight: CGFloat = 14
     private let toolbarHeight: CGFloat = 24
     private var visibleRowCount: Int { min(actualRowCount, maxMarkerRows) }
 
     var body: some View {
+        // 분할 막대를 내려 패널이 좁아져도 툴바 높이는 그대로 두고, 그래프 쪽만 줄여 잘라 낸다.
         VStack(spacing: 0) {
             chartToolbar
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Divider()
+                .layoutPriority(1)
             chartContent
+                .frame(minHeight: 0, idealHeight: totalHeight,
+                       maxHeight: fillsAvailableHeight ? .infinity : totalHeight, alignment: .top)
+                .clipped()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { h in
+                    guard fillsAvailableHeight, h != availableChartHeight else { return }
+                    availableChartHeight = h
+                    recalcRowCount()
+                }
         }
     }
 
@@ -223,7 +249,7 @@ struct ElevationChartView: View {
                                       rangeSelection: rangeSelection?.wrappedValue,
                                       highlightedRangeKm: highlightedRangeKm)
                         }
-                        .frame(width: contentWidth, height: stripH + chartBodyHeight + axisLabelHeight)
+                        .frame(width: contentWidth, height: stripH + bodyHeight + axisLabelHeight)
                         .pointerStyle(toolState?.pointerStyle)
                         .overlay(alignment: .leading) {
                             // 가로 스크롤 자동이동용 invisible anchors
@@ -320,7 +346,7 @@ struct ElevationChartView: View {
                 recalcRowCount()
             }
         }
-        .frame(height: totalHeight)
+        .frame(height: fillsAvailableHeight ? nil : totalHeight)
         .onChange(of: scale)              { _, _ in recalcRowCount() }
         .onChange(of: markers)            { _, _ in recalcRowCount() }
         .onChange(of: trackPoints.count)  { _, _ in resetScale() }
@@ -366,7 +392,8 @@ struct ElevationChartView: View {
                 }()
                 CustomScalePopover(
                     pxPerKm: naturalWidth > 0 ? Double(naturalWidth * scale / CGFloat(totalKm)) : 40,
-                    pxPerM: Double(chartBodyHeight) / eleSpanM,
+                    pxPerM: Double(bodyHeight) / eleSpanM,
+                    showsVerticalScale: !fillsAvailableHeight,
                     eleSpanM: eleSpanM,
                     totalKm: totalKm,
                     onApply: { pxPerKm, pxPerM in
@@ -475,7 +502,7 @@ struct ElevationChartView: View {
         func yBody(_ ele: Double) -> CGFloat {
             let vPad: CGFloat = 6
             let ratio = CGFloat((ele - minEle) / eleSpan)
-            return (chartBodyHeight - vPad) - ratio * (chartBodyHeight - vPad * 2)
+            return (bodyHeight - vPad) - ratio * (bodyHeight - vPad * 2)
         }
 
         var raw: [(mx: CGFloat, my: CGFloat, label: String, color: Color)] = []
@@ -1436,6 +1463,8 @@ private struct WheelZoomView: NSViewRepresentable {
 private struct CustomScalePopover: View {
     let pxPerKm: Double
     let pxPerM: Double
+    /// false면 고도(pt/m) 칸을 숨긴다. 그래프 높이가 받은 높이에 맞춰질 때다.
+    var showsVerticalScale: Bool = true
     let eleSpanM: Double
     let totalKm: Double
     let onApply: (Double, Double) -> Void
@@ -1472,20 +1501,22 @@ private struct CustomScalePopover: View {
                     Color.clear.frame(width: 1, height: 1)
                     Text(previewKmPt).font(.caption).foregroundStyle(.tertiary)
                 }
-                Divider().gridCellUnsizedAxes(.horizontal)
-                GridRow {
-                    Text("고도").foregroundStyle(.secondary).font(.caption)
-                    HStack(spacing: 4) {
-                        TextField("", text: $pxPerMText)
-                            .frame(width: 70)
-                            .textFieldStyle(.roundedBorder)
-                            .multilineTextAlignment(.trailing)
-                        Text("pt / m").font(.caption).foregroundStyle(.secondary)
+                if showsVerticalScale {
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        Text("고도").foregroundStyle(.secondary).font(.caption)
+                        HStack(spacing: 4) {
+                            TextField("", text: $pxPerMText)
+                                .frame(width: 70)
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.trailing)
+                            Text("pt / m").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }
-                GridRow {
-                    Color.clear.frame(width: 1, height: 1)
-                    Text(previewMPt).font(.caption).foregroundStyle(.tertiary)
+                    GridRow {
+                        Color.clear.frame(width: 1, height: 1)
+                        Text(previewMPt).font(.caption).foregroundStyle(.tertiary)
+                    }
                 }
             }
 

@@ -77,6 +77,10 @@ struct CourseEditorView: View {
     @Environment(\.undoManager) private var undoManager
 
     @State private var isCalculating = false
+    /// 아래 고도 그래프 칸(툴바 포함)의 높이. 열 때마다 기본값으로 시작한다.
+    @State private var elevationPaneHeight: CGFloat = Self.defaultElevationPaneHeight
+    /// 분할 막대를 끌기 시작할 때의 고도 그래프 칸 높이.
+    @State private var elevationDragStartHeight: CGFloat?
     @State private var hoverInfo: RouteHoverInfo?
     @State private var selectedCueIDs: Set<UUID> = []
     @State private var editingCueID: UUID?
@@ -461,93 +465,133 @@ struct CourseEditorView: View {
 
     // MARK: - 가운데 컨텐츠 (지도 + 고도그래프)
 
+    private static let defaultElevationPaneHeight: CGFloat = 200
+    private static let minimumElevationPaneHeight: CGFloat = 120
+    private static let minimumMapPaneHeight: CGFloat = 200
+
+    /// 창 높이 안에서 지도와 고도 그래프 칸의 최소 높이를 지키도록 그래프 칸 높이를 맞춘다.
+    /// 둘 다 들어가지 않으면 지도 쪽을 먼저 지킨다.
+    private func clampedElevationPaneHeight(_ height: CGFloat, totalHeight: CGFloat) -> CGFloat {
+        let maxHeight = max(Self.minimumElevationPaneHeight, totalHeight - Self.minimumMapPaneHeight)
+        return min(max(height, Self.minimumElevationPaneHeight), maxHeight)
+    }
+
     @ViewBuilder
     private var detailPane: some View {
-        VSplitView {
+        GeometryReader { geo in
+            // VSplitView는 처음 높이를 정할 수 없어, 끌기 막대를 직접 둔다.
             VStack(spacing: 0) {
-                ZStack(alignment: .topTrailing) {
-                    CourseEditMapView(
-                        draft: draft,
-                        isCalculating: $isCalculating,
-                        searchResults: $searchResults,
-                        mapViewRef: $mapViewRef,
-                        selectedCueID: selectedCueID,
-                        rangeSelection: rangeSelection,
-                        pinnedDistanceKm: pinnedDistanceKm,
-                        zoomResetToken: zoomResetToken,
-                        hoverInfo: $hoverInfo,
-                        mapStyle: mapStyle.wrappedValue,
-                        tileSource: MapFileStore.shared.displayTileSource,
-                        sectionOpacities: Dictionary(
-                            draft.sections.filter { $0.opacity != 1 }.map { ($0.id, $0.opacity) },
-                            uniquingKeysWith: { first, _ in first }
-                        ),
-                        unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
-                        showsCues: showsCuesheet,
-                        imageLayers: draft.imageLayers,
-                        selectedImageLayerID: selectedImageLayerID,
-                        onImageLayerChange: { commitImageLayerFromMap($0) },
-                        routingProfile: routingChoice,
-                        toolState: toolState,
-                        editTool: toolState.tool,
-                        toolCursor: toolState.cursor,
-                        onSelectCue: { selectedCueIDs = [$0] },
-                        onDeselectFocus: {
-                            selectedCueIDs.removeAll()
-                            rangeSelection = nil
-                            pinnedDistanceKm = nil
-                        },
-                        onSearchInVisibleRect: { rect in
-                            performSearch(in: rect)
-                        },
-                        onSelectRoute: { courseKm in
-                            // 누른 경로의 섹션을 고르고 그 지점을 고정한다.
-                            selectSection(atCourseDistanceKm: courseKm)
-                            pinnedDistanceKm = courseKm
-                        },
-                        onBladeSplit: { courseKm in
-                            splitSectionFromElevation(distanceKm: courseKm)
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topTrailing) {
+                        CourseEditMapView(
+                            draft: draft,
+                            isCalculating: $isCalculating,
+                            searchResults: $searchResults,
+                            mapViewRef: $mapViewRef,
+                            selectedCueID: selectedCueID,
+                            rangeSelection: rangeSelection,
+                            pinnedDistanceKm: pinnedDistanceKm,
+                            zoomResetToken: zoomResetToken,
+                            hoverInfo: $hoverInfo,
+                            mapStyle: mapStyle.wrappedValue,
+                            tileSource: MapFileStore.shared.displayTileSource,
+                            sectionOpacities: Dictionary(
+                                draft.sections.filter { $0.opacity != 1 }.map { ($0.id, $0.opacity) },
+                                uniquingKeysWith: { first, _ in first }
+                            ),
+                            unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
+                            showsCues: showsCuesheet,
+                            imageLayers: draft.imageLayers,
+                            selectedImageLayerID: selectedImageLayerID,
+                            onImageLayerChange: { commitImageLayerFromMap($0) },
+                            routingProfile: routingChoice,
+                            toolState: toolState,
+                            editTool: toolState.tool,
+                            toolCursor: toolState.cursor,
+                            onSelectCue: { selectedCueIDs = [$0] },
+                            onDeselectFocus: {
+                                selectedCueIDs.removeAll()
+                                rangeSelection = nil
+                                pinnedDistanceKm = nil
+                            },
+                            onSearchInVisibleRect: { rect in
+                                performSearch(in: rect)
+                            },
+                            onSelectRoute: { courseKm in
+                                // 누른 경로의 섹션을 고르고 그 지점을 고정한다.
+                                selectSection(atCourseDistanceKm: courseKm)
+                                pinnedDistanceKm = courseKm
+                            },
+                            onBladeSplit: { courseKm in
+                                splitSectionFromElevation(distanceKm: courseKm)
+                            }
+                        )
+                        // 지도 도구(장소 검색·지도 종류)는 지도 우상단에 모아 둔다.
+                        HStack(spacing: 6) {
+                            placeSearchField
+                            MapStylePicker(selection: mapStyle)
                         }
-                    )
-                    // 지도 도구(장소 검색·지도 종류)는 지도 우상단에 모아 둔다.
-                    HStack(spacing: 6) {
-                        placeSearchField
-                        MapStylePicker(selection: mapStyle)
+                        .padding(8)
                     }
-                    .padding(8)
-                }
-                .overlay(alignment: .top) {
-                    if let id = selectedImageLayerID,
-                       let layer = draft.imageLayers.first(where: { $0.id == id }) {
-                        CourseImageAdjustBanner(layer: layer) { selectedImageLayerID = nil }
+                    .overlay(alignment: .top) {
+                        if let id = selectedImageLayerID,
+                           let layer = draft.imageLayers.first(where: { $0.id == id }) {
+                            CourseImageAdjustBanner(layer: layer) { selectedImageLayerID = nil }
+                        }
                     }
-                }
-                .overlay(alignment: .topLeading) {
-                    if isCalculating {
-                        Label("경로 계산 중…", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption)
-                            .padding(6)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                            .padding(8)
+                    .overlay(alignment: .topLeading) {
+                        if isCalculating {
+                            Label("경로 계산 중…", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption)
+                                .padding(6)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                .padding(8)
+                        }
                     }
+                    Divider()
+                    CourseEditToolBar(state: toolState)
                 }
-                Divider()
-                CourseEditToolBar(state: toolState)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                elevationSplitHandle(totalHeight: geo.size.height)
+                elevationPane
+                    .frame(maxWidth: .infinity)
+                    .frame(height: clampedElevationPaneHeight(elevationPaneHeight, totalHeight: geo.size.height))
+                    .overlay(alignment: .top) {
+                        if let status = elevationRefreshStatus ?? elevationFillStatus {
+                            Label(status.message, systemImage: status.symbol)
+                                .font(.caption)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .padding(6)
+                        }
+                    }
             }
-            .frame(maxWidth: .infinity, minHeight: 200)
-            elevationPane
-                .frame(maxWidth: .infinity, minHeight: 120)
-                .overlay(alignment: .top) {
-                    if let status = elevationRefreshStatus ?? elevationFillStatus {
-                        Label(status.message, systemImage: status.symbol)
-                            .font(.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(6)
-                    }
-                }
         }
+    }
+
+    /// 지도와 고도 그래프 사이의 분할 막대. 위아래로 끌어 그래프 칸 높이를 바꾼다.
+    private func elevationSplitHandle(totalHeight: CGFloat) -> some View {
+        Divider()
+            .overlay {
+                // 1pt 선만으로는 잡기 어려워 위아래로 넓은 투명 영역을 둔다.
+                Color.clear
+                    .frame(height: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.rowResize)
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .onChanged { value in
+                                let start = elevationDragStartHeight
+                                    ?? clampedElevationPaneHeight(elevationPaneHeight, totalHeight: totalHeight)
+                                elevationDragStartHeight = start
+                                elevationPaneHeight = clampedElevationPaneHeight(
+                                    start - value.translation.height, totalHeight: totalHeight)
+                            }
+                            .onEnded { _ in elevationDragStartHeight = nil }
+                    )
+            }
+            .zIndex(1)
     }
 
     // MARK: - 고도 그래프
@@ -564,10 +608,8 @@ struct CourseEditorView: View {
                      ? "코스에 넣은 섹션이 없습니다."
                      : "경로를 추가하면 고도 그래프가 표시됩니다.")
             }
-            // 안내문은 제 글자 폭만 차지하므로, 넓혀 두지 않으면 위아래 분할 전체가 그 폭으로 줄어든다.
-            // 높이는 고도 그래프가 들어설 만큼만 잡아, 빈 코스에서도 지도가 나머지를 다 쓰게 한다.
-            .frame(maxWidth: .infinity)
-            .frame(height: 180)
+            // 높이는 분할 막대가 정한 칸을 그대로 쓴다.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ElevationChartView(
                 trackPoints: pts,
@@ -595,7 +637,8 @@ struct CourseEditorView: View {
                     // 누른 지점의 섹션을 고른다. 지점 고정은 그래프가 맡는다.
                     selectSection(atCourseDistanceKm: km)
                 },
-                toolState: toolState
+                toolState: toolState,
+                fillsAvailableHeight: true
             )
         }
     }

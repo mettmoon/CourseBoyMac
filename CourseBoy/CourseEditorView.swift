@@ -1232,7 +1232,7 @@ private struct CourseEditorCuesheetSidebar: View {
             CourseSectionImportPicker(
                 candidates: candidates,
                 onAdd: { sections, includeInCourse in
-                    insertImportedSections(sections, includeInCourse: includeInCourse)
+                    insertImportedSections(sections, includeInCourse: includeInCourse, atLayerIndex: candidates.layerIndex)
                     sectionImportCandidates = nil
                 },
                 onCancel: { sectionImportCandidates = nil }
@@ -1339,6 +1339,12 @@ private struct CourseEditorCuesheetSidebar: View {
                 }
                 .onMove { source, destination in
                     draft.moveLayers(fromOffsets: source, toOffset: destination)
+                }
+                // Finder에서 코스 파일·이미지를 끌어다 놓으면 놓은 자리(레이어 사이)에 넣는다.
+                .dropDestination(for: URL.self) { urls, index in
+                    let files = urls.filter(\.isFileURL)
+                    guard !files.isEmpty else { return }
+                    importFiles(files, atLayerIndex: index)
                 }
             }
             .contextMenu(forSelectionType: UUID.self) { ids in
@@ -1516,8 +1522,6 @@ private struct CourseEditorCuesheetSidebar: View {
     // MARK: 파일 추가
 
     /// 코스 파일(csb·tcx·gpx)과 이미지를 함께 고른다.
-    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 파일 하나에 섹션이 여러 개면 고르게 한다.
-    /// 이미지는 맨 위 이미지 위에 넣고 바로 지도에서 맞출 수 있게 고른다.
     private func addFiles() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -1528,14 +1532,25 @@ private struct CourseEditorCuesheetSidebar: View {
         panel.message = "추가할 코스 파일(CSB·TCX·GPX)이나 이미지를 고르세요"
 
         guard panel.runModal() == .OK else { return }
+        importFiles(panel.urls, atLayerIndex: nil)
+    }
 
-        var images: [CourseImageLayer] = []
-        var courseFiles: [(name: String, sections: [CourseSection])] = []
+    /// 코스 파일과 이미지를 레이어로 넣는다.
+    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 파일 하나에 섹션이 여러 개면 고르게 한다.
+    /// 넣은 이미지는 바로 지도에서 맞출 수 있게 고른다.
+    /// - `layerIndex`가 없으면(파일 추가 메뉴) 이미지는 맨 위 이미지 위에, 섹션은 고른 섹션 뒤에 넣는다.
+    /// - 있으면(레이어 목록에 끌어다 놓기) 그 자리에 파일 순서대로 넣는다.
+    private func importFiles(_ urls: [URL], atLayerIndex layerIndex: Int?) {
+        enum Imported {
+            case image(CourseImageLayer)
+            case course(name: String, sections: [CourseSection])
+        }
+        var imported: [Imported] = []
         var failed: [String] = []
-        for url in panel.urls {
+        for url in urls {
             if CourseImageLayer.isImageFile(url) {
                 if let layer = CourseImageLayer.make(from: url) {
-                    images.append(layer)
+                    imported.append(.image(layer))
                 } else {
                     failed.append(url.lastPathComponent)
                 }
@@ -1546,39 +1561,95 @@ private struct CourseEditorCuesheetSidebar: View {
                 if sections.isEmpty {
                     failed.append("\(url.lastPathComponent): 추가할 섹션이 없습니다")
                 } else {
-                    courseFiles.append((url.lastPathComponent, sections))
+                    imported.append(.course(name: url.lastPathComponent, sections: sections))
                 }
             } catch {
                 failed.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
 
-        if !images.isEmpty {
-            draft.setImageLayers(images + draft.imageLayers, actionName: "이미지 추가")
-            selectedImageLayerID = images.first?.id
+        let images = imported.compactMap { if case .image(let layer) = $0 { layer } else { nil } }
+        let courseFiles = imported.compactMap { item -> (name: String, sections: [CourseSection])? in
+            if case .course(let name, let sections) = item { (name, sections) } else { nil }
         }
+        // 코스 파일이 하나뿐인데 섹션이 여럿이면 고르는 시트를 띄우고, 이미지만 먼저 넣는다.
+        let picksSections = courseFiles.count == 1 && courseFiles[0].sections.count > 1
 
-        if courseFiles.count == 1, courseFiles[0].sections.count > 1 {
-            sectionImportCandidates = CourseSectionImportCandidates(
-                fileName: courseFiles[0].name,
-                sections: courseFiles[0].sections
+        if let layerIndex {
+            var sections: [CourseSection] = []
+            var order: [UUID] = []
+            var pendingIndex = layerIndex
+            for item in imported {
+                switch item {
+                case .image(let layer):
+                    order.append(layer.id)
+                case .course(_, let fileSections):
+                    if picksSections {
+                        // 시트에서 고른 섹션은 이 파일보다 앞에 놓인 이미지들 바로 뒤에 넣는다.
+                        pendingIndex = layerIndex + order.count
+                        continue
+                    }
+                    for var section in fileSections {
+                        section.isCourse = false
+                        sections.append(section)
+                        order.append(section.id)
+                    }
+                }
+            }
+            draft.insertLayers(
+                sections: sections,
+                images: images,
+                order: order,
+                atLayerIndex: layerIndex,
+                actionName: images.isEmpty ? "파일에서 섹션 추가" : "레이어 추가"
             )
+            if !sections.isEmpty { selectedLayerIDs = [draft.selectedSectionID] }
+            if picksSections {
+                sectionImportCandidates = CourseSectionImportCandidates(
+                    fileName: courseFiles[0].name,
+                    sections: courseFiles[0].sections,
+                    layerIndex: pendingIndex
+                )
+            }
         } else {
-            insertImportedSections(courseFiles.flatMap(\.sections), includeInCourse: false)
+            if !images.isEmpty {
+                draft.setImageLayers(images + draft.imageLayers, actionName: "이미지 추가")
+            }
+            if picksSections {
+                sectionImportCandidates = CourseSectionImportCandidates(
+                    fileName: courseFiles[0].name,
+                    sections: courseFiles[0].sections
+                )
+            } else {
+                insertImportedSections(courseFiles.flatMap(\.sections), includeInCourse: false)
+            }
         }
+        if let first = images.first { selectedImageLayerID = first.id }
 
         if !failed.isEmpty {
             showSectionImportError("파일을 불러올 수 없습니다.", detail: failed.joined(separator: "\n"))
         }
     }
 
-    private func insertImportedSections(_ sections: [CourseSection], includeInCourse: Bool) {
+    /// `layerIndex`가 있으면 레이어 목록의 그 자리에, 없으면 고른 섹션 바로 뒤에 넣는다.
+    private func insertImportedSections(_ sections: [CourseSection], includeInCourse: Bool, atLayerIndex layerIndex: Int? = nil) {
         guard !sections.isEmpty else { return }
-        draft.insertSections(sections.map { section in
+        let sections = sections.map { section in
             var copy = section
             copy.isCourse = includeInCourse
             return copy
-        })
+        }
+        if let layerIndex {
+            draft.insertLayers(
+                sections: sections,
+                images: [],
+                order: sections.map(\.id),
+                atLayerIndex: layerIndex,
+                actionName: "파일에서 섹션 추가"
+            )
+        } else {
+            draft.insertSections(sections)
+        }
         selectedLayerIDs = [draft.selectedSectionID]
     }
 

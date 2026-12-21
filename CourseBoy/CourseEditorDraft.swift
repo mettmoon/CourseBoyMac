@@ -547,6 +547,28 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: actionName, coalescingKey: coalescingKey)
     }
 
+    /// 새 섹션·이미지를 레이어 목록(`layerIDs`)의 `layerIndex` 자리에 `newIDs` 순서대로 넣는다.
+    /// 섹션끼리의 주행 순서도 레이어 순서를 따른다. 넣은 섹션이 있으면 그 첫 섹션을 고른다.
+    func insertLayers(
+        sections newSections: [CourseSection],
+        images newImages: [CourseImageLayer],
+        order newIDs: [UUID],
+        atLayerIndex layerIndex: Int,
+        actionName: String
+    ) {
+        guard !newSections.isEmpty || !newImages.isEmpty else { return }
+        let old = takeSnapshot()
+        var reordered = layerIDs
+        reordered.insert(contentsOf: newIDs, at: min(max(layerIndex, 0), reordered.count))
+        let rank = Dictionary(uniqueKeysWithValues: reordered.enumerated().map { ($1, $0) })
+        sections = (sections + newSections).sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+        imageLayers = (imageLayers + newImages).sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
+        Self.assignMissingColors(in: &sections)
+        layerOrder = reordered
+        if let first = newSections.first { selectedSectionID = first.id }
+        registerUndo(before: old, actionName: actionName)
+    }
+
     /// 레이어 목록(`layerIDs`)에서 순서를 옮긴다. 섹션이 옮겨지면 주행 순서도 함께 바뀐다.
     func moveLayers(fromOffsets source: IndexSet, toOffset destination: Int) {
         let current = layerIDs

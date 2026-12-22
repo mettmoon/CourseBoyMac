@@ -234,106 +234,58 @@ extension CourseUnpavedMultiPolyline {
     }
 }
 
-// MARK: - 지도 위에 덮기
+// MARK: - 지도 종류로 쓰기
 
 extension MKMapView {
-    /// 사용자 지도 파일을 기본 지도 위, 코스 선 아래에 덮는다. 이미 덮은 것과 같으면 그대로 둔다.
+    /// 지도 종류로 고른 지도 파일을 표준 지도 위, 코스 선 아래에 깐다. 이미 깐 것과 같으면 그대로 둔다.
     func syncMapFileOverlay(_ source: GarminTileSource?) {
         let current = overlays.compactMap { $0 as? GarminTileOverlay }
         if current.count == 1, current[0].source === source { return }
         if current.isEmpty, source == nil { return }
         removeOverlays(current)
         if let source {
-            // OpenStreetMap 기본 지도를 깔았으면 그 위에 둔다.
-            insertOverlay(GarminTileOverlay(source: source), at: openStreetMapOverlayCount, level: .aboveRoads)
+            insertOverlay(GarminTileOverlay(source: source), at: 0, level: .aboveRoads)
         }
     }
 
-    /// 기본 지도·사용자 지도 파일·이미지 레이어 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
+    /// 지도 종류(OpenStreetMap 타일·지도 파일)와 이미지 레이어 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
     var routeOverlays: [MKOverlay] {
         overlays.filter {
             !($0 is OpenStreetMapTileOverlay) && !($0 is GarminTileOverlay) && !($0 is CourseImageOverlay)
         }
     }
 
-    /// 코스 선과 이미지 레이어 밑에 까는 지도 오버레이(OpenStreetMap 기본 지도, 사용자 지도 파일)의 수.
+    /// 코스 선과 이미지 레이어 밑에 까는 지도 오버레이(OpenStreetMap 타일, 지도 파일)의 수.
     var mapUnderlayCount: Int {
         overlays(in: .aboveRoads).filter { $0 is OpenStreetMapTileOverlay || $0 is GarminTileOverlay }.count
     }
 }
 
-/// 덮은 지도 파일을 그리는 밝기. 기본 지도의 밝은·어두운과 따로 고른다.
-enum MapOverlayTone: String, CaseIterable, Identifiable {
-    case light
-    case dark
+/// 지도 종류로 고른 지도 파일을 열어 둔 것.
+struct MapFileTiles {
+    var fileID: UUID
+    var source: GarminTileSource
 
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .light: return "밝은"
-        case .dark:  return "어두운"
-        }
-    }
-
-    static let storageKey = "mapOverlay.tone"
-
-    /// 지금 저장된 밝기. 고른 적이 없으면 밝은 것이다.
-    static var stored: MapOverlayTone {
-        UserDefaults.standard.string(forKey: storageKey).flatMap(MapOverlayTone.init) ?? .light
-    }
-
-    /// `GarminMapRenderer`는 넘겨받은 지도 뷰의 화면 모드를 따라 색을 고른다. 실제 지도 대신
-    /// 화면에 붙이지 않은 이 뷰를 넘겨, 기본 지도의 화면 모드와 상관없이 밝기를 정한다.
-    /// 이 뷰의 화면 모드를 바꾸면 그리던 렌더러들이 알아서 다시 그린다.
-    @MainActor private static let appearanceSource = MKMapView(frame: .zero)
-
-    /// 저장된 밝기를 지금 덮여 있는 지도 파일에 적용한다.
-    @MainActor static func applyStored() {
-        appearanceSource.appearance = NSAppearance(named: stored == .dark ? .darkAqua : .aqua)
-    }
-
-    /// 저장된 밝기로 지도 파일을 그리는 렌더러.
-    @MainActor static func makeRenderer(for overlay: GarminTileOverlay) -> GarminMapRenderer {
-        applyStored()
-        return GarminMapRenderer(overlay: overlay, mapView: appearanceSource)
+    /// 지도 종류가 이 파일일 때만 그릴 원본을 준다.
+    func source(for style: MapStyleOption) -> GarminTileSource? {
+        style.mapFileID == fileID ? source : nil
     }
 }
 
-/// 지도 종류 메뉴의 '오버레이' 섹션. 기본 지도와 따로, 그 위에 덮을 지도 파일을 켜고 끈다.
-/// '지도에서 보기'를 켠 파일이 없으면 보이지 않는다.
-struct MapOverlayMenuSection: View {
-    private var store: MapFileStore { .shared }
-    @AppStorage(MapOverlayTone.storageKey) private var toneRaw: String = MapOverlayTone.light.rawValue
-
-    var body: some View {
-        if !store.displayableFiles.isEmpty {
-            Section("오버레이") {
-                ForEach(store.displayableFiles) { file in
-                    // 한 번에 하나만 덮는다. 다른 것을 켜면 앞의 것은 꺼지고, 켠 것을 다시 누르면 꺼진다.
-                    Toggle(isOn: Binding(
-                        get: { store.displayMapID == file.id },
-                        set: { store.displayMapID = $0 ? file.id : nil }
-                    )) {
-                        Text(file.name)
-                    }
-                }
+extension View {
+    /// 지도 종류가 지도 파일이면 그 파일을 열어 `tiles`에 넣는다. 다른 종류면 비운다.
+    /// 여는 동안에는 표준 지도만 보인다.
+    func loadsMapFileTiles(for style: MapStyleOption, into tiles: Binding<MapFileTiles?>) -> some View {
+        task(id: style.mapFileID) {
+            guard let id = style.mapFileID,
+                  let file = MapFileStore.shared.displayableFiles.first(where: { $0.id == id }) else {
+                tiles.wrappedValue = nil
+                return
             }
-            // 덮은 지도가 있을 때만 그 밝기를 고른다.
-            if store.displayMapID != nil {
-                Section("오버레이 밝기") {
-                    ForEach(MapOverlayTone.allCases) { tone in
-                        Toggle(tone.label, isOn: Binding(
-                            get: { (MapOverlayTone(rawValue: toneRaw) ?? .light) == tone },
-                            set: {
-                                guard $0 else { return }
-                                toneRaw = tone.rawValue
-                                MapOverlayTone.applyStored()
-                            }
-                        ))
-                    }
-                }
-            }
+            if tiles.wrappedValue?.fileID == id { return }
+            tiles.wrappedValue = nil
+            guard let source = await MapFileStore.shared.tileSource(for: file), !Task.isCancelled else { return }
+            tiles.wrappedValue = MapFileTiles(fileID: id, source: source)
         }
     }
 }

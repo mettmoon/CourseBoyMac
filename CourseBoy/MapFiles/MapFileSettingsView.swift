@@ -45,7 +45,7 @@ struct MapFileSettingsView: View {
             } header: {
                 Text("지도 파일")
             } footer: {
-                Text("OpenStreetMap 기반 자전거 지도 같은 Garmin IMG 파일을 넣습니다. 파일은 앱으로 복사하지 않고 원래 위치에서 읽습니다. '지도에서 보기'를 켜면 지도 종류 메뉴의 오버레이에서 고를 수 있습니다.")
+                Text("OpenStreetMap 기반 자전거 지도 같은 Garmin IMG 파일을 넣습니다. 파일은 앱으로 복사하지 않고 원래 위치에서 읽습니다. '지도에서 보기'를 켜면 지도 종류 메뉴에서 고를 수 있습니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

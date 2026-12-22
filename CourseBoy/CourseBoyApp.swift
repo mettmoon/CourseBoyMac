@@ -13,6 +13,7 @@ struct CourseBoyApp: App {
         UserDefaults.standard.register(defaults: [QuitRestoration.keepsWindowsDefaultsKey: true])
 
         RouteColorMode.migrateStoredValue()
+        MapStyleOption.migrateStoredOverlay()
 
         let c = try! AppContainer()
         _container = State(initialValue: c)

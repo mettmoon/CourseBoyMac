@@ -387,6 +387,8 @@ struct RouteMapView: View {
     var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
 
     @AppStorage(MapStyleStorageKey.main) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
+    /// 지도 종류로 고른 지도 파일을 열어 둔 것.
+    @State private var mapFileTiles: MapFileTiles?
     @AppStorage(RouteColorMode.storageKey) private var routeColorRaw: String = RouteColorMode.solid.rawValue
 
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
@@ -406,7 +408,7 @@ struct RouteMapView: View {
 
     private var mapStyle: Binding<MapStyleOption> {
         Binding(
-            get: { MapStyleOption(rawValue: mapStyleRaw) ?? .standard },
+            get: { MapStyleOption.stored(mapStyleRaw) },
             set: { mapStyleRaw = $0.rawValue }
         )
     }
@@ -433,7 +435,7 @@ struct RouteMapView: View {
                 selectedImageLayerID: selectedImageLayerID.wrappedValue,
                 onImageLayerChange: onImageLayerChange,
                 mapStyle: mapStyle.wrappedValue,
-                tileSource: MapFileStore.shared.displayTileSource,
+                tileSource: mapFileTiles?.source(for: mapStyle.wrappedValue),
                 routeColorMode: routeColor.wrappedValue,
                 surfaceRuns: surfaceRuns
             )
@@ -444,6 +446,7 @@ struct RouteMapView: View {
                 .padding(8)
         }
         .openStreetMapAttribution(shown: mapStyle.wrappedValue == .openStreetMap)
+        .loadsMapFileTiles(for: mapStyle.wrappedValue, into: $mapFileTiles)
         .overlay(alignment: .top) {
             if let id = selectedImageLayerID.wrappedValue,
                let layer = imageLayers.first(where: { $0.id == id }) {
@@ -473,16 +476,12 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var selectedImageLayerID: UUID? = nil
     var onImageLayerChange: ((CourseImageLayer) -> Void)? = nil
     var mapStyle: MapStyleOption
-    /// 기본 지도 위에 덮을 사용자 지도 파일.
+    /// 지도 종류가 지도 파일일 때 그릴 원본.
     var tileSource: GarminTileSource? = nil
     /// 코스 선을 칠하는 방식.
     var routeColorMode: RouteColorMode = .solid
     /// 노면 표시를 켰을 때의 노면 구간. 비포장 구간에 점선을 긋는다.
     var surfaceRuns: [CourseSurfaceAnalysis.Run]? = nil
-
-    private var appliedStyle: AppliedMapStyle {
-        AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
-    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -548,8 +547,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         map.delegate = context.coordinator
         map.showsCompass = true
         map.showsScale = true
-        applyMapStyle(mapStyle, to: map, flat: appliedStyle.isFlat)
-        coordinator.appliedMapStyle = appliedStyle
+        applyMapStyle(mapStyle, to: map)
+        coordinator.appliedMapStyle = mapStyle
         map.onRouteMouseMoved = { [weak coordinator] map, point in
             coordinator?.handleMouseMoved(in: map, point: point)
         }
@@ -581,9 +580,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
     func updateNSView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
-        if coordinator.appliedMapStyle != appliedStyle {
-            applyMapStyle(mapStyle, to: map, flat: appliedStyle.isFlat)
-            coordinator.appliedMapStyle = appliedStyle
+        if coordinator.appliedMapStyle != mapStyle {
+            applyMapStyle(mapStyle, to: map)
+            coordinator.appliedMapStyle = mapStyle
         }
         map.syncMapFileOverlay(tileSource)
         let manipulator = coordinator.imageManipulator
@@ -634,7 +633,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         coordinator.onPinDistance = onPinDistance
 
         if coordinator.builtPointSignature != signature {
-            // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
+            // 지도 종류로 깐 타일과 지도 파일은 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
             map.removeAnnotations(map.annotations)
             coordinator.mainPolylines = []
@@ -804,7 +803,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     // MARK: - Coordinator
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var appliedMapStyle: AppliedMapStyle?
+        var appliedMapStyle: MapStyleOption?
         let imageManipulator = CourseImageLayerManipulator()
         var builtPointSignature: String = ""
         var unpavedOverlay: CourseUnpavedMultiPolyline?
@@ -1232,7 +1231,8 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 return MKTileOverlayRenderer(tileOverlay: tiles)
             }
             if let tiles = overlay as? GarminTileOverlay {
-                return MapOverlayTone.makeRenderer(for: tiles)
+                // 지도의 화면 모드(지도 종류의 밝은·어두운)를 따라 그린다.
+                return GarminMapRenderer(overlay: tiles, mapView: mapView)
             }
             if let image = overlay as? CourseImageOverlay {
                 return mapView.makeImageLayerRenderer(for: image)

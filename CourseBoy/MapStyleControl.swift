@@ -2,8 +2,11 @@ import SwiftUI
 import MapKit
 
 /// 지도 스타일 옵션. MapKit이 제공하는 표준 / 하이브리드 / 위성 모드를 감싼다.
+/// 표준 지도는 시스템 화면 모드와 상관없이 밝은 것과 어두운 것을 따로 고른다.
 enum MapStyleOption: String, CaseIterable, Identifiable {
+    /// 밝은 표준 지도. 전에 저장한 값("standard")을 그대로 읽으려고 이름을 바꾸지 않는다.
     case standard
+    case standardDark
     case hybrid
     case imagery
 
@@ -11,7 +14,8 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .standard: return "표준"
+        case .standard: return "표준(밝은)"
+        case .standardDark: return "표준(어두운)"
         case .hybrid:   return "하이브리드"
         case .imagery:  return "위성"
         }
@@ -20,6 +24,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .standard: return "map"
+        case .standardDark: return "map.fill"
         case .hybrid:   return "globe.americas.fill"
         case .imagery:  return "globe"
         }
@@ -29,9 +34,19 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
     func makeConfiguration(flat: Bool = false) -> MKMapConfiguration {
         let elevation: MKMapConfiguration.ElevationStyle = flat ? .flat : .realistic
         switch self {
-        case .standard: return MKStandardMapConfiguration(elevationStyle: elevation)
+        case .standard, .standardDark:
+            return MKStandardMapConfiguration(elevationStyle: elevation)
         case .hybrid:   return MKHybridMapConfiguration(elevationStyle: elevation)
         case .imagery:  return MKImageryMapConfiguration(elevationStyle: elevation)
+        }
+    }
+
+    /// 지도에 고정할 화면 모드. nil이면 시스템 설정을 따른다.
+    var appearance: NSAppearance? {
+        switch self {
+        case .standard:     return NSAppearance(named: .aqua)
+        case .standardDark: return NSAppearance(named: .darkAqua)
+        case .hybrid, .imagery: return nil
         }
     }
 }
@@ -45,6 +60,7 @@ enum MapStyleStorageKey {
 /// MKMapView에 선택한 스타일을 적용한다.
 /// - Parameter flat: 지도 파일 오버레이를 덮은 동안에는 지형 기복을 끈다.
 func applyMapStyle(_ style: MapStyleOption, to map: MKMapView, flat: Bool = false) {
+    map.appearance = style.appearance
     map.preferredConfiguration = style.makeConfiguration(flat: flat)
 }
 

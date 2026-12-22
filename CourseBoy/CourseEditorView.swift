@@ -102,6 +102,8 @@ struct CourseEditorView: View {
     @State private var mapViewRef: MKMapView?   // 맵 뷰 직접 참조 (검색 시 visible rect 조회용)
 
     @AppStorage(MapStyleStorageKey.editor) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
+    /// 지도 종류로 고른 지도 파일을 열어 둔 것.
+    @State private var mapFileTiles: MapFileTiles?
     @AppStorage(OSRMProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.editor) private var routeEngineRaw: String = RouteEngine.defaultEngine.rawValue
     @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
@@ -124,7 +126,7 @@ struct CourseEditorView: View {
 
     private var mapStyle: Binding<MapStyleOption> {
         Binding(
-            get: { MapStyleOption(rawValue: mapStyleRaw) ?? .standard },
+            get: { MapStyleOption.stored(mapStyleRaw) },
             set: { mapStyleRaw = $0.rawValue }
         )
     }
@@ -499,7 +501,7 @@ struct CourseEditorView: View {
                             zoomResetToken: zoomResetToken,
                             hoverInfo: $hoverInfo,
                             mapStyle: mapStyle.wrappedValue,
-                            tileSource: MapFileStore.shared.displayTileSource,
+                            tileSource: mapFileTiles?.source(for: mapStyle.wrappedValue),
                             sectionOpacities: Dictionary(
                                 draft.sections.filter { $0.opacity != 1 }.map { ($0.id, $0.opacity) },
                                 uniquingKeysWith: { first, _ in first }
@@ -540,6 +542,7 @@ struct CourseEditorView: View {
                         .padding(8)
                     }
                     .openStreetMapAttribution(shown: mapStyle.wrappedValue == .openStreetMap)
+                    .loadsMapFileTiles(for: mapStyle.wrappedValue, into: $mapFileTiles)
                     .overlay(alignment: .top) {
                         if let id = selectedImageLayerID,
                            let layer = draft.imageLayers.first(where: { $0.id == id }) {
@@ -2701,9 +2704,8 @@ struct CourseEditMapView: NSViewRepresentable {
         map.delegate = context.coordinator
         map.showsCompass = true
         map.showsScale = true
-        let style = AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
-        applyMapStyle(mapStyle, to: map, flat: style.isFlat)
-        context.coordinator.appliedMapStyle = style
+        applyMapStyle(mapStyle, to: map)
+        context.coordinator.appliedMapStyle = mapStyle
         context.coordinator.mapView = map
         DispatchQueue.main.async { mapViewRef = map }
 
@@ -2729,10 +2731,9 @@ struct CourseEditMapView: NSViewRepresentable {
     }
 
     func updateNSView(_ map: MKMapView, context: Context) {
-        let style = AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
-        if context.coordinator.appliedMapStyle != style {
-            applyMapStyle(mapStyle, to: map, flat: style.isFlat)
-            context.coordinator.appliedMapStyle = style
+        if context.coordinator.appliedMapStyle != mapStyle {
+            applyMapStyle(mapStyle, to: map)
+            context.coordinator.appliedMapStyle = mapStyle
         }
         map.syncMapFileOverlay(tileSource)
         let manipulator = context.coordinator.imageManipulator
@@ -2783,7 +2784,7 @@ struct CourseEditMapView: NSViewRepresentable {
         var toolState: CourseEditToolState
         var onBladeSplit: ((Double) -> Void)?
         private var appliedTool: CourseEditTool = .selection
-        var appliedMapStyle: AppliedMapStyle?
+        var appliedMapStyle: MapStyleOption?
         /// 비포장 점선을 긋는지. 그으면 섹션 선을 모두 더 굵게 긋는다.
         var drawsSurface = false
         var showsCues = true
@@ -2877,7 +2878,7 @@ struct CourseEditMapView: NSViewRepresentable {
             syncCourseEndpoints(in: map)
             distanceMarkers.setTrack(courseTrackPoints, in: map)
 
-            // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
+            // 지도 종류로 깐 타일과 지도 파일은 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
             unpavedOverlay = nil
             appliedUnpavedRuns = nil
@@ -4005,7 +4006,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 return MKTileOverlayRenderer(tileOverlay: tiles)
             }
             if let tiles = overlay as? GarminTileOverlay {
-                return MapOverlayTone.makeRenderer(for: tiles)
+                // 지도의 화면 모드(지도 종류의 밝은·어두운)를 따라 그린다.
+                return GarminMapRenderer(overlay: tiles, mapView: mapView)
             }
             if let image = overlay as? CourseImageOverlay {
                 return mapView.makeImageLayerRenderer(for: image)

@@ -443,6 +443,7 @@ struct RouteMapView: View {
             )
                 .padding(8)
         }
+        .openStreetMapAttribution(shown: mapStyle.wrappedValue == .openStreetMap)
         .overlay(alignment: .top) {
             if let id = selectedImageLayerID.wrappedValue,
                let layer = imageLayers.first(where: { $0.id == id }) {
@@ -1227,6 +1228,9 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let tiles = overlay as? OpenStreetMapTileOverlay {
+                return MKTileOverlayRenderer(tileOverlay: tiles)
+            }
             if let tiles = overlay as? GarminTileOverlay {
                 return MapOverlayTone.makeRenderer(for: tiles)
             }

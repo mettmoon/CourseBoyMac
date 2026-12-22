@@ -697,28 +697,15 @@ private enum OSMCourseShareMapRenderer {
     nonisolated private static func downloadTile(
         _ coordinate: OSMTileCoordinate
     ) async throws -> OSMTileData {
-        guard let url = URL(
-            string: "https://tile.openstreetmap.org/\(coordinate.z)/\(coordinate.x)/\(coordinate.y).png"
-        ) else {
+        // 화면 지도와 같은 로더를 써서, 이미 본 곳의 타일은 캐시에서 꺼낸다.
+        do {
+            let data = try await OpenStreetMapTiles.data(z: coordinate.z, x: coordinate.x, y: coordinate.y)
+            return OSMTileData(coordinate: coordinate, data: data)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
             throw CourseShareError.tileDownloadFailed
         }
-        var request = URLRequest(
-            url: url,
-            cachePolicy: .useProtocolCachePolicy,
-            timeoutInterval: 20
-        )
-        request.setValue(
-            "CourseBoy/0.1 (macOS; OpenStreetMap image export)",
-            forHTTPHeaderField: "User-Agent"
-        )
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              http.statusCode == 200,
-              !data.isEmpty
-        else {
-            throw CourseShareError.tileDownloadFailed
-        }
-        return OSMTileData(coordinate: coordinate, data: data)
     }
 
     private static func tileCoordinates(

@@ -539,6 +539,7 @@ struct CourseEditorView: View {
                         }
                         .padding(8)
                     }
+                    .openStreetMapAttribution(shown: mapStyle.wrappedValue == .openStreetMap)
                     .overlay(alignment: .top) {
                         if let id = selectedImageLayerID,
                            let layer = draft.imageLayers.first(where: { $0.id == id }) {
@@ -3025,7 +3026,7 @@ struct CourseEditMapView: NSViewRepresentable {
             guard !managed.elementsEqual(desired, by: { $0 === $1 }) else { return }
 
             map.removeOverlays(desired)
-            let base = map.overlays(in: .aboveRoads).filter { $0 is GarminTileOverlay }.count
+            let base = map.mapUnderlayCount
             for (offset, overlay) in desired.enumerated() {
                 map.insertOverlay(overlay, at: base + offset, level: .aboveRoads)
             }
@@ -4000,6 +4001,9 @@ struct CourseEditMapView: NSViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let tiles = overlay as? OpenStreetMapTileOverlay {
+                return MKTileOverlayRenderer(tileOverlay: tiles)
+            }
             if let tiles = overlay as? GarminTileOverlay {
                 return MapOverlayTone.makeRenderer(for: tiles)
             }

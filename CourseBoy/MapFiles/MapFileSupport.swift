@@ -244,13 +244,21 @@ extension MKMapView {
         if current.isEmpty, source == nil { return }
         removeOverlays(current)
         if let source {
-            insertOverlay(GarminTileOverlay(source: source), at: 0, level: .aboveRoads)
+            // OpenStreetMap 기본 지도를 깔았으면 그 위에 둔다.
+            insertOverlay(GarminTileOverlay(source: source), at: openStreetMapOverlayCount, level: .aboveRoads)
         }
     }
 
-    /// 사용자 지도 파일·이미지 레이어 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
+    /// 기본 지도·사용자 지도 파일·이미지 레이어 오버레이를 뺀 오버레이. 경로를 다시 그릴 때 이것만 걷어 낸다.
     var routeOverlays: [MKOverlay] {
-        overlays.filter { !($0 is GarminTileOverlay) && !($0 is CourseImageOverlay) }
+        overlays.filter {
+            !($0 is OpenStreetMapTileOverlay) && !($0 is GarminTileOverlay) && !($0 is CourseImageOverlay)
+        }
+    }
+
+    /// 코스 선과 이미지 레이어 밑에 까는 지도 오버레이(OpenStreetMap 기본 지도, 사용자 지도 파일)의 수.
+    var mapUnderlayCount: Int {
+        overlays(in: .aboveRoads).filter { $0 is OpenStreetMapTileOverlay || $0 is GarminTileOverlay }.count
     }
 }
 

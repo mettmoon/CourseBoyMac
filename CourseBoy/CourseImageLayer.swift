@@ -279,8 +279,8 @@ extension MKMapView {
         }
 
         removeOverlays(current)
-        // 사용자 지도 파일 오버레이 바로 위에 끼운다. 같은 자리에 차례로 넣으면 먼저 넣은 것이 위로 밀린다.
-        let index = overlays(in: .aboveRoads).filter { $0 is GarminTileOverlay }.count
+        // 기본 지도·사용자 지도 파일 오버레이 바로 위에 끼운다. 같은 자리에 차례로 넣으면 먼저 넣은 것이 위로 밀린다.
+        let index = mapUnderlayCount
         for item in drawable {
             insertOverlay(CourseImageOverlay(layer: item.layer, image: item.image), at: index, level: .aboveRoads)
         }

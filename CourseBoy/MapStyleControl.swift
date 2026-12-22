@@ -1,7 +1,8 @@
 import SwiftUI
 import MapKit
 
-/// 지도 스타일 옵션. MapKit이 제공하는 표준 / 하이브리드 / 위성 모드를 감싼다.
+/// 지도 스타일 옵션. MapKit이 제공하는 표준 / 하이브리드 / 위성 모드를 감싸고,
+/// Apple 지도 대신 타일을 까는 OpenStreetMap을 더한다.
 /// 표준 지도는 시스템 화면 모드와 상관없이 밝은 것과 어두운 것을 따로 고른다.
 enum MapStyleOption: String, CaseIterable, Identifiable {
     /// 밝은 표준 지도. 전에 저장한 값("standard")을 그대로 읽으려고 이름을 바꾸지 않는다.
@@ -9,6 +10,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
     case standardDark
     case hybrid
     case imagery
+    case openStreetMap
 
     var id: String { rawValue }
 
@@ -18,6 +20,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
         case .standardDark: return "표준(어두운)"
         case .hybrid:   return "하이브리드"
         case .imagery:  return "위성"
+        case .openStreetMap: return "OpenStreetMap"
         }
     }
 
@@ -27,6 +30,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
         case .standardDark: return "map.fill"
         case .hybrid:   return "globe.americas.fill"
         case .imagery:  return "globe"
+        case .openStreetMap: return "map.circle"
         }
     }
 
@@ -38,13 +42,16 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
             return MKStandardMapConfiguration(elevationStyle: elevation)
         case .hybrid:   return MKHybridMapConfiguration(elevationStyle: elevation)
         case .imagery:  return MKImageryMapConfiguration(elevationStyle: elevation)
+        // 타일은 평면 그림이라 지형 기복을 늘 끈다.
+        case .openStreetMap: return MKStandardMapConfiguration(elevationStyle: .flat)
         }
     }
 
     /// 지도에 고정할 화면 모드. nil이면 시스템 설정을 따른다.
     var appearance: NSAppearance? {
         switch self {
-        case .standard:     return NSAppearance(named: .aqua)
+        // OpenStreetMap 타일은 밝은 것뿐이라, 축척 같은 지도 위 표시도 밝은 쪽에 맞춘다.
+        case .standard, .openStreetMap: return NSAppearance(named: .aqua)
         case .standardDark: return NSAppearance(named: .darkAqua)
         case .hybrid, .imagery: return nil
         }
@@ -62,6 +69,7 @@ enum MapStyleStorageKey {
 func applyMapStyle(_ style: MapStyleOption, to map: MKMapView, flat: Bool = false) {
     map.appearance = style.appearance
     map.preferredConfiguration = style.makeConfiguration(flat: flat)
+    map.syncOpenStreetMapOverlay(style == .openStreetMap)
 }
 
 /// 지도에 마지막으로 적용한 스타일. 같은 값이면 다시 적용하지 않는다.

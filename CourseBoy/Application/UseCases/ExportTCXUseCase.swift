@@ -4,15 +4,15 @@ import CourseBoyKit
 struct ExportTCXUseCase: Sendable {
     let routeRepository: any RouteRepository
 
-    struct Result: Sendable {
+    struct Output: Sendable {
         var prefix: String
         var cuedData: Data
         var rwgpsData: Data
     }
 
-    func execute(routeID: String, minCategory: String?) async throws -> Result {
+    func execute(routeID: String, minCategory: String?) async throws -> Output {
         guard let route = try await routeRepository.fetch(id: routeID) else {
-            throw UseCaseError.notFound
+            throw RouteLookupError.notFound
         }
         let tcxCourse = try TCXCourse(data: route.tcxData)
         let entries = Cuesheet.makeEntries(
@@ -24,6 +24,6 @@ struct ExportTCXUseCase: Sendable {
         let (cuedData, _) = try tcxCourse.build(entries: entries, forRWGPS: false)
         let (rwgpsData, _) = try tcxCourse.build(entries: entries, forRWGPS: true)
 
-        return Result(prefix: route.fileNamePrefix, cuedData: cuedData, rwgpsData: rwgpsData)
+        return Output(prefix: route.fileNamePrefix, cuedData: cuedData, rwgpsData: rwgpsData)
     }
 }

@@ -1321,7 +1321,7 @@ struct ElevationChartView: View {
             NSWorkspace.shared.open(KakaoLocalSearch.webURL(lat: info.lat, lon: info.lon))
         }
         addItem("카카오맵 로드뷰에서 보기") {
-            NSWorkspace.shared.open(KakaoLocalSearch.roadvewURL(lat: info.lat, lon: info.lon))
+            NSWorkspace.shared.open(KakaoLocalSearch.roadviewURL(lat: info.lat, lon: info.lon))
         }
 
         menu.addItem(.separator())
@@ -1353,12 +1353,12 @@ private final class MenuActionTarget: NSObject {
 private struct RightClickCatcher: NSViewRepresentable {
     var onRightClick: () -> Void
 
-    func makeNSView(context: Context) -> _RightClickView {
-        _RightClickView(onRightClick: onRightClick)
+    func makeNSView(context: Context) -> RightClickView {
+        RightClickView(onRightClick: onRightClick)
     }
-    func updateNSView(_ v: _RightClickView, context: Context) { v.onRightClick = onRightClick }
+    func updateNSView(_ v: RightClickView, context: Context) { v.onRightClick = onRightClick }
 
-    final class _RightClickView: NSView {
+    final class RightClickView: NSView {
         var onRightClick: () -> Void
         init(onRightClick: @escaping () -> Void) {
             self.onRightClick = onRightClick
@@ -1428,17 +1428,17 @@ private struct WheelZoomView: NSViewRepresentable {
     let bridge: ChartScrollBridge
     var onDelta: (CGFloat) -> Void
 
-    func makeNSView(context: Context) -> _WheelView {
-        let view = _WheelView(onDelta: onDelta)
+    func makeNSView(context: Context) -> WheelView {
+        let view = WheelView(onDelta: onDelta)
         bridge.contentView = view
         return view
     }
-    func updateNSView(_ v: _WheelView, context: Context) {
+    func updateNSView(_ v: WheelView, context: Context) {
         v.onDelta = onDelta
         bridge.contentView = v
     }
 
-    class _WheelView: NSView {
+    class WheelView: NSView {
         var onDelta: (CGFloat) -> Void
         init(onDelta: @escaping (CGFloat) -> Void) {
             self.onDelta = onDelta

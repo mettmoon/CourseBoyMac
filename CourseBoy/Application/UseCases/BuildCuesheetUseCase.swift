@@ -6,7 +6,7 @@ struct BuildCuesheetUseCase: Sendable {
 
     func execute(routeID: String, minCategory: String?) async throws -> Cuesheet.Result {
         guard let route = try await routeRepository.fetch(id: routeID) else {
-            throw UseCaseError.notFound
+            throw RouteLookupError.notFound
         }
         let tcxCourse = try TCXCourse(data: route.tcxData)
         return Cuesheet.makeEntries(
@@ -17,7 +17,7 @@ struct BuildCuesheetUseCase: Sendable {
     }
 }
 
-enum UseCaseError: LocalizedError {
+enum RouteLookupError: LocalizedError {
     case notFound
 
     var errorDescription: String? {

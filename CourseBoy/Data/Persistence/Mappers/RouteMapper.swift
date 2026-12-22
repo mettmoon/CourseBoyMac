@@ -33,7 +33,7 @@ enum RouteMapper {
             routeID: route.id,
             title: route.title,
             createdAt: route.createdAt,
-            status: RouteRecord.Status(rawValue: route.status.rawValue) ?? .ready,
+            status: route.status,
             minCategory: route.minCategory,
             trackPointCount: route.trackPointCount,
             coursePointCount: route.coursePointCount,

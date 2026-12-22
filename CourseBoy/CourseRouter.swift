@@ -32,7 +32,7 @@ enum RouteEngine: String, CaseIterable, Identifiable, Sendable {
 
 enum RouteEngineStorageKey {
     static let editor = "routeEngine.editor"
-    /// BRouter에서 고른 프로필. OSRM 프로필은 `RouteProfileStorageKey.editor`에 따로 둔다.
+    /// BRouter에서 고른 프로필. OSRM 프로필은 `OSRMProfileStorageKey.editor`에 따로 둔다.
     static let brouterProfile = "routeProfile.editor.brouter"
     static let offlineProfile = "routeProfile.editor.offline"
 }

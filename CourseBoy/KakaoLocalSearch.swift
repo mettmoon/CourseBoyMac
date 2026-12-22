@@ -84,7 +84,7 @@ enum KakaoLocalSearch {
     }
 
     /// 카카오맵 로드뷰 URL
-    static func roadvewURL(lat: Double, lon: Double) -> URL {
+    static func roadviewURL(lat: Double, lon: Double) -> URL {
         URL(string: "https://map.kakao.com/link/roadview/\(lat),\(lon)")!
     }
 

@@ -23,9 +23,9 @@ struct RangeStatsInspectorView: View {
 
             if let stats {
                 section(title: "구간", icon: "ruler") {
-                    infoRow("시작", value: formatKm(stats.startKm))
-                    infoRow("종료", value: formatKm(stats.endKm))
-                    infoRow("길이", value: formatKm(stats.lengthKm),
+                    infoRow("시작", value: formatRouteDistance(stats.startKm))
+                    infoRow("종료", value: formatRouteDistance(stats.endKm))
+                    infoRow("길이", value: formatRouteDistance(stats.lengthKm),
                             valueColor: .accentColor)
                 }
 
@@ -111,11 +111,6 @@ struct RangeStatsInspectorView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider().padding(.leading, 12) }
-    }
-
-    private func formatKm(_ km: Double) -> String {
-        if km < 1 { return String(format: "%.0f m", km * 1000) }
-        return String(format: "%.2f km", km)
     }
 
     private func formatEle(_ ele: Double?) -> String {

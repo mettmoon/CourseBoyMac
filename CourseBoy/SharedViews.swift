@@ -269,8 +269,21 @@ func routeHoverInfo(trackPoints: [TrackPoint], nearestToDistanceKm km: Double) -
     return routeHoverInfo(trackPoints: trackPoints, segmentStartIndex: lo, fraction: fraction)
 }
 
+/// 거리 표시의 공통 형식. 1km 미만은 `850 m`, 그 이상은 `12.34 km`.
 func formatRouteDistance(_ km: Double) -> String {
-    km < 1 ? String(format: "%.0f m", km * 1000) : String(format: "%.2f km", km)
+    // 반올림하면 1000 m가 되는 값은 km로 적는다.
+    let meters = (km * 1000).rounded()
+    return meters < 1000 ? String(format: "%.0f m", meters) : String(format: "%.2f km", km)
+}
+
+/// 일정한 간격으로 놓는 눈금의 거리. `500 m`, `1.5 km`, `20 km`처럼 필요 없는 소수점은 뺀다.
+func formatDistanceTick(_ km: Double) -> String {
+    let meters = (km * 1000).rounded()
+    if meters < 1000 { return String(format: "%.0f m", meters) }
+    let tenths = (km * 10).rounded()
+    return tenths.truncatingRemainder(dividingBy: 10) == 0
+        ? String(format: "%.0f km", tenths / 10)
+        : String(format: "%.1f km", tenths / 10)
 }
 
 // MARK: - 구간 선택

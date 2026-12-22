@@ -949,11 +949,12 @@ private enum CourseShareElevationRenderer {
             horizontal.lineWidth = 1
             horizontal.stroke()
 
-            let distanceText = String(format: "%.0f km", totalKm * Double(index) / 4)
+            let distanceText = formatDistanceTick(totalKm * Double(index) / 4)
             let distanceSize = (distanceText as NSString).size(withAttributes: labelAttributes)
             (distanceText as NSString).draw(
                 at: CGPoint(
-                    x: x - distanceSize.width / 2,
+                    // 마지막 눈금이 그림 오른쪽 여백(최소 18)을 넘어 잘리지 않게 한다.
+                    x: min(x - distanceSize.width / 2, plotRect.maxX + 16 - distanceSize.width),
                     y: plotRect.minY - distanceSize.height - 8
                 ),
                 withAttributes: labelAttributes

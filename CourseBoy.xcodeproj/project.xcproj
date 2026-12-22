@@ -175,7 +175,7 @@
         "APPLICATION_EXTENSION_API_ONLY": "YES",
         "CODE_SIGN_ENTITLEMENTS": "CourseBoyMacQuickLook/CourseBoyMacQuickLook.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": "2026102201",
         "DEAD_CODE_STRIPPING": "YES",
         "DEVELOPMENT_TEAM": "9YGS892Y3B",
         "ENABLE_APP_SANDBOX": "YES",
@@ -211,7 +211,7 @@
       "build-settings": {
         "CODE_SIGN_ENTITLEMENTS": "CourseBoyMapSnapshotService/CourseBoyMapSnapshotService.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": "2026102201",
         "DEAD_CODE_STRIPPING": "YES",
         "DEVELOPMENT_TEAM": "9YGS892Y3B",
         "ENABLE_APP_SANDBOX": "YES",

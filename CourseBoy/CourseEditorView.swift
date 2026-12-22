@@ -2752,8 +2752,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onSelectRoute = onSelectRoute
         context.coordinator.onSearchInVisibleRect = onSearchInVisibleRect
         context.coordinator.routingProfile = routingProfile
-        context.coordinator.drawsSurface = unpavedRuns != nil
-        context.coordinator.referenceUnpavedRuns = referenceUnpavedRuns
+        context.coordinator.drawsSurface = unpavedRuns != nil || referenceUnpavedRuns != nil
         context.coordinator.showsCues = showsCues
         context.coordinator.sectionOpacities = sectionOpacities
         context.coordinator.toolState = toolState
@@ -2762,7 +2761,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.refresh()
         context.coordinator.syncSectionOpacities(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
-        context.coordinator.syncReferenceUnpaved(in: map)
+        context.coordinator.syncReferenceUnpaved(in: map, runs: referenceUnpavedRuns)
         context.coordinator.arrangeLayers(in: map)
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
         context.coordinator.syncFocusedCue(in: map, focusedID: selectedCueID)
@@ -2789,10 +2788,8 @@ struct CourseEditMapView: NSViewRepresentable {
         var onBladeSplit: ((Double) -> Void)?
         private var appliedTool: CourseEditTool = .selection
         var appliedMapStyle: AppliedMapStyle?
-        /// 비포장 점선을 긋는지. 그으면 코스 선을 더 굵게 긋는다.
+        /// 비포장 점선을 긋는지. 그으면 섹션 선을 모두 더 굵게 긋는다.
         var drawsSurface = false
-        /// 코스에서 뺀 섹션의 비포장 구간. nil이면 표시하지 않는다.
-        var referenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]?
         var showsCues = true
         var sectionOpacities: [UUID: Double] = [:]
         /// 지도의 선에 마지막으로 입힌 불투명도.
@@ -2805,8 +2802,11 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 보이는 섹션마다 하나씩 얹는 진행 방향 화살표.
         private var directionPolylines: [RouteDirectionPolyline] = []
         private var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
+        /// 코스에서 뺀 섹션의 비포장 점선(섹션 ID별). 그 섹션 선 바로 위에 둔다.
+        private var referenceUnpavedOverlays: [UUID: CourseUnpavedMultiPolyline] = [:]
+        private var appliedReferenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]?
 
-        /// 코스 선 두께. 비포장 점선을 그을 때는 점선이 들어가도록 더 굵게 긋는다.
+        /// 섹션 선 두께. 비포장 점선을 그을 때는 점선이 들어가도록 더 굵게 긋는다.
         private var routeLineWidth: CGFloat { drawsSurface ? 5 : 4 }
 
         private var draggingIndex: Int?
@@ -2866,7 +2866,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.colorMode.rawValue):\(section.isHidden):\(section.isCourse):\(legs)"
-            }.joined(separator: "|") + "#surface=\(drawsSurface):\(referenceUnpavedRuns != nil)"
+            }.joined(separator: "|") + "#surface=\(drawsSurface)"
             let cueSig = !showsCues ? "hidden" : draft.allCourseCuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else {
@@ -2883,38 +2883,36 @@ struct CourseEditMapView: NSViewRepresentable {
             map.removeOverlays(map.routeOverlays)
             unpavedOverlay = nil
             appliedUnpavedRuns = nil
+            referenceUnpavedOverlays = [:]
+            appliedReferenceUnpavedRuns = nil
             map.removeAnnotations(map.annotations.compactMap { $0 as? CuePointAnnotation })
             // 경로를 다시 그릴 때는 핸들도 늘 새로 얹는다. 끌다 만 핸들이 제자리로 돌아오게 한다.
             builtHandleSignature = ""
             syncRoutePointHandles(in: map)
             // 위아래 순서는 그린 뒤 `arrangeLayers`가 레이어 목록 순서대로 맞춘다.
-            // 코스에서 뺀 섹션은 엇갈린 점선으로 그린다. 여럿이 겹치면 칸을 나눠 색이 번갈아 보인다.
-            let referenceSectionIDs = draft.sections.filter { !$0.isHidden && !$0.isCourse }.map(\.id)
+            // 코스에 넣은 섹션은 테두리를 두른 실선, 코스에서 뺀 섹션은 테두리 없는 실선이다.
             for section in draft.sections where !section.isHidden {
                 let color = SectionPalette.nsColor(section.colorHex)
-                let dashSlot = referenceSectionIDs.firstIndex(of: section.id)
-                // 구간(leg)의 첫 점이 섹션 `trackPoints`의 몇 번째 점인지. 이웃한 구간은 끝점 하나를 함께 쓴다.
-                var nextLegStart = 0
+                if section.isCourse {
+                    let casingCoords = section.legs.flatMap { leg in
+                        leg.trackPoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    }
+                    if casingCoords.count >= 2 {
+                        let casing = RouteCasingPolyline(coordinates: casingCoords, count: casingCoords.count)
+                        casing.sectionID = section.id
+                        // 경사도 방식은 선 색이 여럿이라 무채색으로 두른다.
+                        casing.color = section.colorMode == .grade
+                            ? NSColor(white: 0.2, alpha: 1)
+                            : RouteCasingPolyline.color(for: color)
+                        map.addOverlay(casing, level: .aboveRoads)
+                    }
+                }
                 for leg in section.legs {
-                    let legStart = nextLegStart
-                    nextLegStart += max(0, leg.trackPoints.count - 1)
                     guard leg.trackPoints.count >= 2 else { continue }
                     let coords = leg.trackPoints.map {
                         CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)
                     }
-                    if let dashSlot {
-                        let polyline = SegmentPolyline(coordinates: coords, count: coords.count)
-                        polyline.kind = leg.kind
-                        polyline.color = color
-                        polyline.sectionID = section.id
-                        polyline.dashSlot = dashSlot
-                        polyline.dashSlotCount = referenceSectionIDs.count
-                        polyline.sectionStartIndex = legStart
-                        polyline.unpavedRanges = referenceUnpavedRanges(for: polyline)
-                        map.addOverlay(polyline, level: .aboveRoads)
-                        continue
-                    }
-                    if section.colorMode == .grade {
+                    if section.isCourse, section.colorMode == .grade {
                         // 구간(leg)마다 경사도 구간을 나눠 그 경사 색으로 긋는다. 직선 구간의 점선은 그대로다.
                         let points = leg.trackPoints.map {
                             TrackPoint(lat: $0.lat, lon: $0.lon, ele: $0.ele, time: nil, cumKm: $0.cumKm)
@@ -2993,18 +2991,21 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 스페이스 화면 이동, 줌 드래그가 먼저다.
         // MARK: 레이어 순서
 
-        /// 이미지와 섹션 선(그 섹션의 진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
-        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 비포장·구간 선택 같은 표시는 그 위에 남는다.
+        /// 이미지와 섹션 선(그 섹션의 테두리·진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
+        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 코스의 비포장·구간 선택 같은 표시는 그 위에 남는다.
         /// 이미 순서가 맞으면 아무것도 하지 않는다.
         func arrangeLayers(in map: MKMapView) {
             let level = map.overlays(in: .aboveRoads)
             var images: [UUID: MKOverlay] = [:]
             var lines: [UUID: [MKOverlay]] = [:]
+            var casings: [UUID: MKOverlay] = [:]
             for overlay in level {
                 if let image = overlay as? CourseImageOverlay {
                     images[image.layer.id] = image
                 } else if let line = overlay as? SegmentPolyline, let id = line.sectionID {
                     lines[id, default: []].append(line)
+                } else if let casing = overlay as? RouteCasingPolyline, let id = casing.sectionID {
+                    casings[id] = casing
                 }
             }
             for direction in directionPolylines where directionSectionIDs.indices.contains(direction.sectionIndex) {
@@ -3014,10 +3015,14 @@ struct CourseEditMapView: NSViewRepresentable {
             var desired: [MKOverlay] = []
             for id in draft.layerIDs.reversed() {
                 if let image = images[id] { desired.append(image) }
+                if let casing = casings[id] { desired.append(casing) }
                 desired.append(contentsOf: lines[id] ?? [])
+                if let unpaved = referenceUnpavedOverlays[id] { desired.append(unpaved) }
             }
             let managed = level.filter { overlay in
                 if overlay is CourseImageOverlay || overlay is SegmentPolyline { return true }
+                if overlay is RouteCasingPolyline { return true }
+                if let unpaved = overlay as? CourseUnpavedMultiPolyline { return unpaved.sectionID != nil }
                 return overlay is RouteDirectionPolyline
             }
             guard !managed.elementsEqual(desired, by: { $0 === $1 }) else { return }
@@ -3071,23 +3076,20 @@ struct CourseEditMapView: NSViewRepresentable {
             unpavedOverlay = overlay
         }
 
-        /// 코스에서 뺀 섹션의 비포장 구간만 바뀌었으면 선을 다시 얹지 않고 흰 토막만 다시 긋는다.
-        func syncReferenceUnpaved(in map: MKMapView) {
-            for case let line as SegmentPolyline in map.overlays where line.dashSlot != nil {
-                let ranges = referenceUnpavedRanges(for: line)
-                guard ranges != line.unpavedRanges else { continue }
-                line.unpavedRanges = ranges
-                (map.renderer(for: line) as? ReferenceRouteRenderer)?.setUnpavedRanges(ranges)
-            }
-        }
-
-        /// 섹션 기준 비포장 구간을 이 선의 점 번호로 옮긴다.
-        private func referenceUnpavedRanges(for line: SegmentPolyline) -> [ClosedRange<Int>] {
-            guard let id = line.sectionID, let runs = referenceUnpavedRuns?[id] else { return [] }
-            return runs.compactMap { run in
-                let lower = max(run.startIndex - line.sectionStartIndex, 0)
-                let upper = min(run.endIndex - line.sectionStartIndex, line.pointCount - 1)
-                return lower < upper ? lower...upper : nil
+        /// 코스에서 뺀 섹션의 비포장 점선을 바꿔 얹는다. 위아래 순서는 `arrangeLayers`가 맞춘다.
+        func syncReferenceUnpaved(in map: MKMapView, runs: [UUID: [CourseSurfaceAnalysis.Run]]?) {
+            guard runs != appliedReferenceUnpavedRuns else { return }
+            appliedReferenceUnpavedRuns = runs
+            map.removeOverlays(Array(referenceUnpavedOverlays.values))
+            referenceUnpavedOverlays = [:]
+            let tracks = draft.referenceTrackPoints
+            for (id, sectionRuns) in runs ?? [:] {
+                guard let points = tracks[id], let overlay = CourseUnpavedMultiPolyline.make(
+                    runs: sectionRuns, trackPoints: points, breakAfter: []
+                ) else { continue }
+                overlay.sectionID = id
+                referenceUnpavedOverlays[id] = overlay
+                map.addOverlay(overlay, level: .aboveRoads)
             }
         }
 
@@ -4006,7 +4008,14 @@ struct CourseEditMapView: NSViewRepresentable {
                 return mapView.makeImageLayerRenderer(for: image)
             }
             if let unpaved = overlay as? CourseUnpavedMultiPolyline {
-                return CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
+                let renderer = CourseUnpavedMultiPolyline.renderer(for: unpaved, routeWidth: routeLineWidth)
+                renderer.alpha = unpaved.sectionID.flatMap { sectionOpacities[$0] } ?? 1
+                return renderer
+            }
+            if let casing = overlay as? RouteCasingPolyline {
+                let renderer = RouteCasingRenderer(polyline: casing, routeLineWidth: routeLineWidth)
+                renderer.strokeColor = strokeColor(for: casing)
+                return renderer
             }
             if let direction = overlay as? RouteDirectionPolyline {
                 let renderer = RouteDirectionRenderer(polyline: direction, routeLineWidth: routeLineWidth)
@@ -4021,19 +4030,6 @@ struct CourseEditMapView: NSViewRepresentable {
                 return r
             }
             if let poly = overlay as? SegmentPolyline {
-                if let slot = poly.dashSlot, referenceUnpavedRuns != nil {
-                    // 노면 표시를 켰을 때의 코스에서 뺀 섹션. 흰 토막이 보이도록 조금 더 굵게 긋는다.
-                    let r = ReferenceRouteRenderer(
-                        polyline: poly,
-                        dash: SegmentPolyline.dashLength,
-                        slot: slot,
-                        slotCount: poly.dashSlotCount,
-                        unpavedRanges: poly.unpavedRanges
-                    )
-                    r.strokeColor = strokeColor(for: poly)
-                    r.lineWidth = 4
-                    return r
-                }
                 let r = MKPolylineRenderer(polyline: poly)
                 // 섹션마다 지정한 색으로 그린다. 선택 여부로 흐리게 하거나 굵기를 바꾸지 않는다.
                 r.strokeColor = strokeColor(for: poly)
@@ -4042,15 +4038,6 @@ struct CourseEditMapView: NSViewRepresentable {
                     r.lineDashPattern = [7, 5]
                 }
                 r.lineCap = .round; r.lineJoin = .round
-                if let slot = poly.dashSlot {
-                    // 코스에서 뺀 섹션: 가는 엇갈린 점선.
-                    let dash = SegmentPolyline.dashLength
-                    let period = dash * CGFloat(poly.dashSlotCount + 1)
-                    r.lineWidth = 3
-                    r.lineDashPattern = [NSNumber(value: Double(dash)), NSNumber(value: Double(period - dash))]
-                    r.lineDashPhase = period - dash * CGFloat(slot)
-                    r.lineCap = .butt
-                }
                 return r
             }
             return MKOverlayRenderer(overlay: overlay)
@@ -4061,6 +4048,10 @@ struct CourseEditMapView: NSViewRepresentable {
         private func strokeColor(for polyline: SegmentPolyline) -> NSColor {
             let opacity = polyline.sectionID.flatMap { sectionOpacities[$0] } ?? 1
             return polyline.color.withAlphaComponent(polyline.color.alphaComponent * opacity)
+        }
+
+        private func strokeColor(for casing: RouteCasingPolyline) -> NSColor {
+            casing.color.withAlphaComponent(casing.sectionID.flatMap { sectionOpacities[$0] } ?? 1)
         }
 
         private func directionOpacity(for polyline: RouteDirectionPolyline) -> CGFloat {
@@ -4077,6 +4068,12 @@ struct CourseEditMapView: NSViewRepresentable {
                    let renderer = map.renderer(for: line) as? MKPolylineRenderer {
                     renderer.strokeColor = strokeColor(for: line)
                     renderer.setNeedsDisplay()
+                } else if let casing = overlay as? RouteCasingPolyline,
+                          let renderer = map.renderer(for: casing) as? RouteCasingRenderer {
+                    renderer.strokeColor = strokeColor(for: casing)
+                    renderer.setNeedsDisplay()
+                } else if let unpaved = overlay as? CourseUnpavedMultiPolyline, let id = unpaved.sectionID {
+                    map.renderer(for: unpaved)?.alpha = sectionOpacities[id] ?? 1
                 } else if let direction = overlay as? RouteDirectionPolyline,
                           let renderer = map.renderer(for: direction) as? RouteDirectionRenderer {
                     renderer.opacity = directionOpacity(for: direction)
@@ -4182,17 +4179,6 @@ final class SegmentPolyline: MKPolyline {
     var color: NSColor = SectionPalette.nsColor(nil)
     /// 이 선이 속한 섹션. 섹션별 투명도와 레이어 순서를 찾는 데 쓴다.
     var sectionID: UUID?
-    /// 코스에서 뺀 섹션이면 엇갈린 점선에서 차지하는 칸. nil이면 코스 선이다.
-    var dashSlot: Int?
-    /// 함께 보이는, 코스에서 뺀 섹션 수.
-    var dashSlotCount = 1
-    /// 코스에서 뺀 섹션이면 이 선의 첫 점이 섹션 `trackPoints`의 몇 번째 점인지.
-    var sectionStartIndex = 0
-    /// 코스에서 뺀 섹션의 비포장 구간(이 선의 점 번호). 노면 표시를 껐으면 비어 있다.
-    var unpavedRanges: [ClosedRange<Int>] = []
-
-    /// 코스에서 뺀 섹션 점선 한 칸의 화면 길이(pt).
-    static let dashLength: CGFloat = 4
 }
 
 extension SectionPalette {

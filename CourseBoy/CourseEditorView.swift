@@ -3071,7 +3071,7 @@ struct CourseEditMapView: NSViewRepresentable {
             unpavedOverlay = overlay
         }
 
-        /// 코스에서 뺀 섹션의 비포장 구간만 바뀌었으면 선을 다시 얹지 않고 흰 심만 다시 긋는다.
+        /// 코스에서 뺀 섹션의 비포장 구간만 바뀌었으면 선을 다시 얹지 않고 흰 토막만 다시 긋는다.
         func syncReferenceUnpaved(in map: MKMapView) {
             for case let line as SegmentPolyline in map.overlays where line.dashSlot != nil {
                 let ranges = referenceUnpavedRanges(for: line)
@@ -4022,14 +4022,12 @@ struct CourseEditMapView: NSViewRepresentable {
             }
             if let poly = overlay as? SegmentPolyline {
                 if let slot = poly.dashSlot, referenceUnpavedRuns != nil {
-                    // 노면 표시를 켰을 때의 코스에서 뺀 섹션. 흰 심이 보이도록 조금 더 굵게 긋는다.
-                    let dash = SegmentPolyline.dashLength
-                    let period = dash * CGFloat(poly.dashSlotCount + 1)
+                    // 노면 표시를 켰을 때의 코스에서 뺀 섹션. 흰 토막이 보이도록 조금 더 굵게 긋는다.
                     let r = ReferenceRouteRenderer(
                         polyline: poly,
-                        dash: dash,
-                        period: period,
-                        phase: period - dash * CGFloat(slot),
+                        dash: SegmentPolyline.dashLength,
+                        slot: slot,
+                        slotCount: poly.dashSlotCount,
                         unpavedRanges: poly.unpavedRanges
                     )
                     r.strokeColor = strokeColor(for: poly)

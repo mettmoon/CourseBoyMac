@@ -1228,7 +1228,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? GarminTileOverlay {
-                return GarminMapRenderer(overlay: tiles, mapView: mapView)
+                return MapOverlayTone.makeRenderer(for: tiles)
             }
             if let image = overlay as? CourseImageOverlay {
                 return mapView.makeImageLayerRenderer(for: image)

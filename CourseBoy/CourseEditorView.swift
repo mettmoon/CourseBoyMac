@@ -2754,6 +2754,8 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 지금 얹은 RoutePoint 핸들이 어느 섹션의 어떤 경유지인지. 섹션만 바꿔 고르면 핸들만 바꿔 끼운다.
         private var builtHandleSignature: String = ""
         private var builtSearchSignature: String = ""
+        /// 코스의 시작점(S)·종료점(F) 핀.
+        private var endpointAnnotations: [EndpointAnnotation] = []
         private var lastFocusedCueID: UUID?
         private var rangePolyline: RangeSelectionPolyline?
         private var rangeEndpointAnnotations: [RangeEndpointAnnotation] = []
@@ -2814,6 +2816,7 @@ struct CourseEditMapView: NSViewRepresentable {
             // 선을 새로 얹으면 렌더러가 지금의 불투명도로 만들어진다.
             appliedSectionOpacities = sectionOpacities
             rebuildCourseTrack()
+            syncCourseEndpoints(in: map)
 
             // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
@@ -3236,6 +3239,24 @@ struct CourseEditMapView: NSViewRepresentable {
                 breaks.insert(end)
             }
             courseSectionBreaks = breaks
+        }
+
+        /// 코스에 넣은 섹션을 이은 경로의 처음과 끝에 S·F 핀을 놓는다. 자리가 그대로면 건드리지 않는다.
+        private func syncCourseEndpoints(in map: MKMapView) {
+            var points: [TrackPoint] = []
+            if courseTrackPoints.count >= 2, let first = courseTrackPoints.first, let last = courseTrackPoints.last {
+                points = [first, last]
+            }
+            let isUnchanged = points.count == endpointAnnotations.count
+                && zip(points, endpointAnnotations).allSatisfy {
+                    $0.lat == $1.coordinate.latitude && $0.lon == $1.coordinate.longitude
+                }
+            guard !isUnchanged else { return }
+            map.removeAnnotations(endpointAnnotations)
+            endpointAnnotations = zip([EndpointAnnotation.Kind.start, .end], points).map {
+                EndpointAnnotation(kind: $0, point: $1)
+            }
+            map.addAnnotations(endpointAnnotations)
         }
 
         private func fitMap(map: MKMapView) {
@@ -3727,6 +3748,12 @@ struct CourseEditMapView: NSViewRepresentable {
                 v.centerOffset = .zero
                 v.isDraggable = appliedTool.allowsRoutePointDrag
                 v.canShowCallout = false
+                // S·F 핀의 끝이 경유지 번호를 덮지 않게 핀보다 위에 둔다.
+                v.zPriority = MKAnnotationViewZPriority(rawValue: 600)
+                return v
+            }
+            if let v = endpointAnnotationView(for: annotation, in: mapView, clickThrough: true) {
+                v.zPriority = MKAnnotationViewZPriority(rawValue: 550)
                 return v
             }
             if let cp = annotation as? CuePointAnnotation {
@@ -3740,6 +3767,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 }
                 v.canShowCallout = true
                 v.titleVisibility = .visible
+                // 기본값(.defaultLow)이면 축소했을 때 경유지 핸들이나 다른 큐와 겹쳐 숨는다.
+                v.displayPriority = .required
                 return v
             }
             if let range = annotation as? RangeEndpointAnnotation {
@@ -3761,6 +3790,9 @@ struct CourseEditMapView: NSViewRepresentable {
                 v.glyphImage = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
                 v.canShowCallout = true
                 v.titleVisibility = .visible
+                // 경유지 핸들·큐와 겹쳐도 숨거나 가려지지 않게 한다.
+                v.displayPriority = .required
+                v.zPriority = .max
                 return v
             }
             if annotation is PinnedLocationAnnotation {

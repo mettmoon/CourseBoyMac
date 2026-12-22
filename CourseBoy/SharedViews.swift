@@ -65,6 +65,57 @@ func makeHoverDotImage() -> NSImage {
     return image
 }
 
+/// 시작(S)·종료(F)·둘이 겹친 곳(S/F)에 쓰는, 레이싱 체크 패턴 배경의 핀. 아래 꼭짓점이 좌표를 가리킨다.
+func makeEndpointBadgeImage(text: String) -> NSImage {
+    let cell: CGFloat = 5
+    let rows = 5
+    let pointerHeight: CGFloat = 7
+    let font = NSFont.systemFont(ofSize: 14, weight: .black)
+    let textSize = (text as NSString).size(withAttributes: [.font: font])
+    // 체크 칸이 잘리지 않게 몸통 크기를 칸의 배수로 맞춘다.
+    let bodyWidth = max(CGFloat(rows), ceil((textSize.width + 12) / cell)) * cell
+    let bodyHeight = cell * CGFloat(rows)
+    let size = NSSize(width: bodyWidth + 4, height: bodyHeight + pointerHeight + 3)
+
+    return NSImage(size: size, flipped: false) { _ in
+        let body = NSRect(x: 2, y: pointerHeight + 1, width: bodyWidth, height: bodyHeight)
+
+        let pointer = NSBezierPath()
+        pointer.move(to: NSPoint(x: body.midX, y: 0))
+        pointer.line(to: NSPoint(x: body.midX - 6, y: body.minY))
+        pointer.line(to: NSPoint(x: body.midX + 6, y: body.minY))
+        pointer.close()
+        NSColor.black.setFill()
+        pointer.fill()
+
+        let outline = NSBezierPath(roundedRect: body, xRadius: 5, yRadius: 5)
+        NSGraphicsContext.saveGraphicsState()
+        outline.addClip()
+        NSColor.white.setFill()
+        body.fill()
+        NSColor.black.setFill()
+        for row in 0..<rows {
+            for column in 0..<Int(bodyWidth / cell) where (row + column).isMultiple(of: 2) {
+                NSRect(x: body.minX + CGFloat(column) * cell, y: body.minY + CGFloat(row) * cell,
+                       width: cell, height: cell).fill()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.black.setStroke()
+        outline.lineWidth = 2
+        outline.stroke()
+
+        // 흑백 칸 위에서도 읽히도록 흰 테두리를 먼저 두르고 그 위에 빨간 글자를 얹는다.
+        let origin = NSPoint(x: body.midX - textSize.width / 2, y: body.midY - textSize.height / 2)
+        let halo: [NSAttributedString.Key: Any] = [
+            .font: font, .strokeColor: NSColor.white, .strokeWidth: 22,
+        ]
+        (text as NSString).draw(at: origin, withAttributes: halo)
+        (text as NSString).draw(at: origin, withAttributes: [.font: font, .foregroundColor: NSColor.systemRed])
+        return true
+    }
+}
+
 func makePinnedDotImage() -> NSImage {
     let size = NSSize(width: 18, height: 18)
     let image = NSImage(size: size)

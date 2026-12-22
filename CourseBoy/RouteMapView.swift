@@ -55,6 +55,49 @@ final class EndpointAnnotation: MKPointAnnotation {
     }
 }
 
+private let startEndpointImage = makeEndpointBadgeImage(text: "S")
+private let endEndpointImage = makeEndpointBadgeImage(text: "F")
+private let startEndEndpointImage = makeEndpointBadgeImage(text: "S/F")
+
+/// 시작점·종료점, 또는 둘이 겹쳐 묶인 annotation의 핀. 그 밖의 annotation이면 nil.
+/// - Parameter clickThrough: 클릭을 가로채지 않게 해, 밑의 경유지·큐·경로를 그대로 누를 수 있게 한다.
+func endpointAnnotationView(
+    for annotation: MKAnnotation,
+    in map: MKMapView,
+    clickThrough: Bool = false
+) -> MKAnnotationView? {
+    let image: NSImage
+    let identifier: String
+    let isCluster: Bool
+    if let endpoint = annotation as? EndpointAnnotation {
+        image = endpoint.kind == .start ? startEndpointImage : endEndpointImage
+        identifier = endpoint.kind == .start ? "routeStartPoint" : "routeEndPoint"
+        isCluster = false
+    } else if let cluster = annotation as? MKClusterAnnotation,
+              cluster.memberAnnotations.allSatisfy({ $0 is EndpointAnnotation }) {
+        image = startEndEndpointImage
+        identifier = "routeStartEndPoint"
+        isCluster = true
+    } else {
+        return nil
+    }
+
+    let view = map.dequeueReusableAnnotationView(withIdentifier: identifier)
+        ?? (clickThrough
+            ? ClickThroughAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+            : MKAnnotationView(annotation: annotation, reuseIdentifier: identifier))
+    view.annotation = annotation
+    view.image = image
+    view.centerOffset = CGPoint(x: 0, y: -image.size.height / 2)
+    view.clusteringIdentifier = isCluster ? nil : "routeEndpoint"
+    // 큐 마커와 겹쳐도 숨지 않게 한다. 시작·종료점끼리 겹치면 그래도 묶인다.
+    view.displayPriority = .required
+    view.canShowCallout = !clickThrough && !isCluster
+    view.isEnabled = !clickThrough
+    view.zPriority = .defaultSelected
+    return view
+}
+
 final class HoverAnnotation: MKPointAnnotation {}
 final class PinnedLocationAnnotation: MKPointAnnotation {
     let distanceKm: Double
@@ -1266,34 +1309,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 return v
             }
 
-            if let cluster = annotation as? MKClusterAnnotation,
-               cluster.memberAnnotations.allSatisfy({ $0 is EndpointAnnotation }) {
-                let identifier = "routeStartEndPoint"
-                let v = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
-                let image = Self.startEndEndpointImage
-                v.annotation = annotation
-                v.image = image
-                v.centerOffset = CGPoint(x: 0, y: -image.size.height / 2)
-                v.clusteringIdentifier = nil
-                v.displayPriority = .required
-                v.canShowCallout = false
-                v.zPriority = .defaultSelected
-                return v
-            }
-
-            if let endpoint = annotation as? EndpointAnnotation {
-                let identifier = endpoint.kind == .start ? "routeStartPoint" : "routeEndPoint"
-                let v = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-                    ?? MKAnnotationView(annotation: annotation, reuseIdentifier: identifier)
-                let image = endpoint.kind == .start ? Self.startEndpointImage : Self.endEndpointImage
-                v.annotation = annotation
-                v.image = image
-                v.centerOffset = CGPoint(x: 0, y: -image.size.height / 2)
-                v.clusteringIdentifier = Self.endpointClusteringIdentifier
-                v.displayPriority = .defaultHigh
-                v.canShowCallout = true
-                v.zPriority = .defaultSelected
+            if let v = endpointAnnotationView(for: annotation, in: mapView) {
                 return v
             }
 
@@ -1315,11 +1331,6 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
         private static let hoverDotImage: NSImage = makeHoverDotImage()
         static let pinnedDotImage: NSImage = makePinnedDotImage()
-
-        private static let endpointClusteringIdentifier = "routeEndpoint"
-        private static let startEndpointImage = endpointLabelImage(text: "Start", color: .systemGreen)
-        private static let endEndpointImage = endpointLabelImage(text: "End", color: .systemRed)
-        private static let startEndEndpointImage = endpointLabelImage(text: "Start/End", color: .systemBlue)
 
         static func rangeEndpointImage(text: String, kind: RangeEndpointAnnotation.Kind) -> NSImage {
             let bg = NSColor.systemIndigo
@@ -1356,45 +1367,6 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 width: textSize.width, height: textSize.height
             )
             (text as NSString).draw(in: tRect, withAttributes: attrs)
-            image.unlockFocus()
-            return image
-        }
-
-        private static func endpointLabelImage(text: String, color: NSColor) -> NSImage {
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .bold),
-                .foregroundColor: NSColor.white,
-            ]
-            let textSize = (text as NSString).size(withAttributes: attributes)
-            let width = ceil(textSize.width) + 22
-            let size = NSSize(width: width, height: 28)
-            let image = NSImage(size: size)
-
-            image.lockFocus()
-            let midX = size.width / 2
-            let pointer = NSBezierPath()
-            pointer.move(to: NSPoint(x: midX, y: 0))
-            pointer.line(to: NSPoint(x: midX - 6, y: 7))
-            pointer.line(to: NSPoint(x: midX + 6, y: 7))
-            pointer.close()
-            color.setFill()
-            pointer.fill()
-
-            let pillRect = NSRect(x: 1, y: 6, width: size.width - 2, height: 21)
-            let pill = NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6)
-            color.setFill()
-            pill.fill()
-            NSColor.white.withAlphaComponent(0.75).setStroke()
-            pill.lineWidth = 1
-            pill.stroke()
-
-            let textRect = NSRect(
-                x: (size.width - textSize.width) / 2,
-                y: pillRect.midY - textSize.height / 2,
-                width: textSize.width,
-                height: textSize.height
-            )
-            (text as NSString).draw(in: textRect, withAttributes: attributes)
             image.unlockFocus()
             return image
         }

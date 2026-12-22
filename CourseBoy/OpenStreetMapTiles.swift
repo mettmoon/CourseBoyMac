@@ -79,6 +79,11 @@ extension MKMapView {
             removeOverlays(current)
         }
     }
+
+    /// 깔려 있는 OpenStreetMap 기본 지도의 수(0 또는 1). 그 위에 올릴 오버레이의 자리를 셀 때 쓴다.
+    var openStreetMapOverlayCount: Int {
+        overlays(in: .aboveRoads).filter { $0 is OpenStreetMapTileOverlay }.count
+    }
 }
 
 extension View {

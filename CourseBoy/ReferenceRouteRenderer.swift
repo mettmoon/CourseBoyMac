@@ -2,25 +2,34 @@ import AppKit
 import MapKit
 import os
 
-/// 코스에서 뺀 섹션의 선. 엇갈린 점선을 긋고, 비포장 구간에서는 점선 토막 한가운데에 흰 심을 넣는다.
+/// 코스에서 뺀 섹션의 선. 엇갈린 점선을 긋고, 비포장 구간에서는 색 토막 사이 빈칸에 흰 토막을 넣는다.
 ///
-/// 흰 심을 다른 오버레이로 얹으면 점선의 시작 위치가 달라 토막 사이 빈칸에 찍힌다.
-/// 그래서 색 점선과 흰 심을 한 렌더러가 선 처음부터의 길이를 기준으로 함께 긋는다.
+/// 무늬 한 주기는 [섹션마다 색 토막 한 칸씩][빈칸]이고, 흰 토막은 빈칸 가운데에 놓인다.
+/// 흰 토막 양옆에 틈을 남겨 색 토막과 이어진 실선처럼 보이지 않게 한다.
+/// 자리가 어긋나지 않도록 색 토막과 흰 토막을 한 렌더러가 선 처음부터의 길이를 기준으로 함께 긋는다.
 final class ReferenceRouteRenderer: MKPolylineRenderer {
-    /// 점선 토막의 화면 길이(pt).
+    /// 색 토막 뒤 빈칸의 화면 길이(pt).
+    private static let gapLength: CGFloat = 11
+    /// 빈칸 가운데에 놓는 흰 토막의 화면 길이(pt).
+    private static let unpavedLength: CGFloat = 3
+    /// 밝은 지도에서도 흰 토막이 보이게 두르는 테두리의 두께(pt).
+    private static let unpavedOutline: CGFloat = 0.5
+
+    /// 색 토막의 화면 길이(pt).
     private let dash: CGFloat
-    /// 토막과 빈칸을 합친 화면 길이(pt).
-    private let period: CGFloat
-    /// 선 시작점이 점선 무늬에서 놓이는 자리(pt).
-    private let basePhase: CGFloat
+    /// 한 주기에서 이 섹션의 색 토막이 시작하는 자리(pt).
+    private let dashStart: CGFloat
+    /// 한 주기에서 빈칸이 시작하는 자리(pt).
+    private let gapStart: CGFloat
+    private var period: CGFloat { gapStart + Self.gapLength }
     private let cumulativeLengths: [Double]
     /// 비포장 구간의 점 번호. 그리는 스레드와 메인 스레드가 함께 쓴다.
     private let unpavedRanges: OSAllocatedUnfairLock<[ClosedRange<Int>]>
 
-    init(polyline: MKPolyline, dash: CGFloat, period: CGFloat, phase: CGFloat, unpavedRanges: [ClosedRange<Int>]) {
+    init(polyline: MKPolyline, dash: CGFloat, slot: Int, slotCount: Int, unpavedRanges: [ClosedRange<Int>]) {
         self.dash = dash
-        self.period = period
-        basePhase = phase
+        dashStart = dash * CGFloat(slot)
+        gapStart = dash * CGFloat(slotCount)
         self.unpavedRanges = OSAllocatedUnfairLock(initialState: unpavedRanges)
         var lengths = [Double](repeating: 0, count: polyline.pointCount)
         let points = polyline.points()
@@ -46,22 +55,39 @@ final class ReferenceRouteRenderer: MKPolylineRenderer {
 
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(width)
-        strokeDashes(0...(polyline.pointCount - 1), clip: clip, zoomScale: zoomScale, in: context)
+        let whole = 0...(polyline.pointCount - 1)
+        strokeDashes(whole, start: dashStart, length: dash, clip: clip, zoomScale: zoomScale, in: context)
 
         let ranges = unpavedRanges.withLock { $0 }
         guard !ranges.isEmpty else { return }
-        context.setStrokeColor(NSColor.white.withAlphaComponent(color.alphaComponent).cgColor)
-        context.setLineWidth(max(1.5, lineWidth * 0.36) / zoomScale)
-        for range in ranges {
-            strokeDashes(range.clamped(to: 0...(polyline.pointCount - 1)), clip: clip, zoomScale: zoomScale, in: context)
+        let start = gapStart + (Self.gapLength - Self.unpavedLength) / 2
+        let outline = Self.unpavedOutline
+        // 테두리를 조금 더 길고 굵게 먼저 긋고 그 위에 흰 토막을 얹는다.
+        for (strokeColor, margin) in [(NSColor.black.withAlphaComponent(0.55), outline), (.white, 0)] {
+            context.setStrokeColor(strokeColor.withAlphaComponent(strokeColor.alphaComponent * color.alphaComponent).cgColor)
+            context.setLineWidth((lineWidth - outline * 2 + margin * 2) / zoomScale)
+            for range in ranges {
+                strokeDashes(
+                    range.clamped(to: whole),
+                    start: start - margin,
+                    length: Self.unpavedLength + margin * 2,
+                    clip: clip, zoomScale: zoomScale, in: context
+                )
+            }
         }
     }
 
     /// 화면 조각에 걸치는 부분만 긋는다. 어디서 시작하든 점선 무늬는 선 처음부터 이어진 것과 같다.
-    private func strokeDashes(_ range: ClosedRange<Int>, clip: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
+    /// - Parameters:
+    ///   - start: 한 주기에서 토막이 시작하는 자리(pt).
+    ///   - length: 토막의 길이(pt).
+    private func strokeDashes(
+        _ range: ClosedRange<Int>, start dashStart: CGFloat, length: CGFloat,
+        clip: MKMapRect, zoomScale: MKZoomScale, in context: CGContext
+    ) {
         let points = polyline.points()
         let scaledPeriod = period / zoomScale
-        let lengths = [dash / zoomScale, (period - dash) / zoomScale]
+        let lengths = [length / zoomScale, (period - length) / zoomScale]
         var isDrawing = false
         for index in range.lowerBound..<range.upperBound {
             let start = points[index], end = points[index + 1]
@@ -70,7 +96,7 @@ final class ReferenceRouteRenderer: MKPolylineRenderer {
             if isVisible {
                 if !isDrawing {
                     isDrawing = true
-                    let phase = (basePhase / zoomScale + CGFloat(cumulativeLengths[index]))
+                    let phase = ((period - dashStart) / zoomScale + CGFloat(cumulativeLengths[index]))
                         .truncatingRemainder(dividingBy: scaledPeriod)
                     context.setLineDash(phase: phase, lengths: lengths)
                     context.move(to: point(for: start))

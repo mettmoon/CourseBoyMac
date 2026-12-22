@@ -753,6 +753,8 @@ final class CourseEditorDraft {
         /// `sections`와 같은 순서의 섹션별 획득고도·누적 하강(m).
         var elevationGainsM: [Double] = []
         var elevationLossesM: [Double] = []
+        /// 지도에는 보이지만 코스에서 뺀 섹션의 트랙. 거리는 섹션 기준이다.
+        var referenceTrackPoints: [UUID: [TrackPoint]] = [:]
     }
 
     @ObservationIgnored private var derivedCache: Derived?
@@ -769,7 +771,12 @@ final class CourseEditorDraft {
             result.distancesKm.append(lengthKm)
             result.elevationGainsM.append(section.elevationGainM)
             result.elevationLossesM.append(section.elevationLossM)
-            guard section.isCourse else { continue }
+            guard section.isCourse else {
+                if !section.isHidden, points.count >= 2 {
+                    result.referenceTrackPoints[section.id] = points
+                }
+                continue
+            }
             let shifted = points.map { point in
                 TrackPoint(
                     lat: point.lat, lon: point.lon, ele: point.ele, time: point.time,
@@ -792,6 +799,9 @@ final class CourseEditorDraft {
 
     /// 코스에 넣은 섹션을 이은 트랙. 거리는 코스 전체 기준이다.
     var allCourseTrackPoints: [TrackPoint] { derived.trackPoints }
+
+    /// 지도에는 보이지만 코스에서 뺀 섹션의 트랙(섹션 ID별). 거리는 섹션 기준이다.
+    var referenceTrackPoints: [UUID: [TrackPoint]] { derived.referenceTrackPoints }
 
     var allCourseSectionTrackPoints: [[TrackPoint]] { derived.sectionTrackPoints }
 

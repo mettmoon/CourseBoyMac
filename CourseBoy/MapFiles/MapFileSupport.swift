@@ -62,6 +62,18 @@ struct CourseSurfaceTaskKey: Equatable {
     }
 }
 
+/// 코스에서 뺀 섹션들의 노면 분석을 다시 할지 가리는 값.
+struct ReferenceSurfaceTaskKey: Equatable {
+    var isEnabled: Bool
+    var sections: [UUID: CourseSurfaceTaskKey]
+}
+
+/// 코스에서 뺀 섹션 하나의 비포장 구간과, 그것을 구한 경로.
+struct ReferenceSectionSurface: Equatable {
+    var key: CourseSurfaceTaskKey
+    var unpavedRuns: [CourseSurfaceAnalysis.Run]
+}
+
 extension MapFileStore {
     /// 코스의 노면 상태를 구한다. 노면 소스가 없으면 nil.
     func surfaceStatus(for trackPoints: [TrackPoint]) async -> CourseSurfaceStatus? {

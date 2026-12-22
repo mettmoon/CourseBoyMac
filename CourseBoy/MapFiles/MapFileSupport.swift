@@ -188,7 +188,10 @@ enum RouteColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// 비포장 구간들. 코스 선 한가운데에 흰 점선을 그어 비포장임을 표시한다.
-final class CourseUnpavedMultiPolyline: MKMultiPolyline {}
+final class CourseUnpavedMultiPolyline: MKMultiPolyline {
+    /// 코스에서 뺀 섹션 하나의 비포장 구간이면 그 섹션. 코스 전체의 것이면 nil이다.
+    var sectionID: UUID?
+}
 
 extension CourseUnpavedMultiPolyline {
     /// 비포장 구간을 선으로 만든다. 섹션 사이처럼 경로가 끊기는 곳에서는 선을 나눈다.

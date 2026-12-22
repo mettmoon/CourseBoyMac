@@ -1190,9 +1190,6 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 경로 색 설정. 모든 코스 창이 함께 쓴다.
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
-    @State private var showAddSheet = false
-    @State private var newName = ""
-    @State private var newType = "Generic"
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
     @State private var selectedLayerIDs: Set<UUID> = []
@@ -1218,14 +1215,6 @@ private struct CourseEditorCuesheetSidebar: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 CuesheetVisibilityButton()
-                Button(action: { showAddSheet = true }) {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.borderless)
-                .disabled(!draft.isSelectedSectionInCourse)
-                .help(draft.isSelectedSectionInCourse
-                      ? "선택한 섹션에 큐시트 항목 추가"
-                      : "코스에 넣은 섹션에만 큐시트 항목을 추가할 수 있습니다")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1236,7 +1225,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 ContentUnavailableView {
                     Label("큐시트 없음", systemImage: "list.bullet")
                 } description: {
-                    Text("경로 위를 우클릭하거나\n+ 버튼으로 추가하세요.")
+                    Text("경로나 고도 그래프 위를\n우클릭해 추가하세요.")
                         .font(.caption)
                 }
                 // macOS에서는 내용 크기만 차지해 사이드바 전체가 세로 가운데로 내려가므로,
@@ -1244,18 +1233,25 @@ private struct CourseEditorCuesheetSidebar: View {
                 .frame(maxHeight: .infinity)
             } else {
                 // 두 개를 고르면 그 사이가 구간으로 선택된다.
+                // 레이어(섹션)마다 머리글을 달아 어느 레이어의 큐인지 구분한다.
                 List(selection: $selectedCueIDs) {
-                    ForEach(cues) { cue in
-                        CourseEditorCuePointListRow(
-                            cue: cue,
-                            progress: elevationProgress.stats(at: draft.courseTrackIndex(for: cue)),
-                            onEdit: { onEditCue(cue.id) },
-                            onDelete: { draft.removeCuePoints(ids: [cue.id]) }
-                        )
-                        .tag(cue.id)
-                    }
-                    .onDelete { offsets in
-                        draft.removeCuePoints(ids: Set(offsets.map { cues[$0].id }))
+                    ForEach(draft.allCourseCueGroups) { group in
+                        Section {
+                            ForEach(group.cues) { cue in
+                                CourseEditorCuePointListRow(
+                                    cue: cue,
+                                    progress: elevationProgress.stats(at: draft.courseTrackIndex(for: cue)),
+                                    onEdit: { onEditCue(cue.id) },
+                                    onDelete: { draft.removeCuePoints(ids: [cue.id]) }
+                                )
+                                .tag(cue.id)
+                            }
+                            .onDelete { offsets in
+                                draft.removeCuePoints(ids: Set(offsets.map { group.cues[$0].id }))
+                            }
+                        } header: {
+                            CuesheetLayerHeader(group: group)
+                        }
                     }
                 }
                 // 우클릭 메뉴와 더블클릭(primaryAction)을 List 수준에서 처리한다.
@@ -1279,23 +1275,6 @@ private struct CourseEditorCuesheetSidebar: View {
                     if ids.count == 1, let id = ids.first { onEditCue(id) }
                 }
             }
-        }
-        .sheet(isPresented: $showAddSheet) {
-            CuePointAddSheet(
-                name: $newName,
-                type: $newType,
-                onAdd: {
-                    let cue = CourseCuePoint(lat: 0, lon: 0, name: newName,
-                                            pointType: newType, notes: "", distanceMeters: 0)
-                    draft.appendCuePoint(cue)
-                    showAddSheet = false
-                    newName = ""; newType = "Generic"
-                },
-                onCancel: {
-                    showAddSheet = false
-                    newName = ""; newType = "Generic"
-                }
-            )
         }
         .sheet(item: $sectionImportCandidates) { candidates in
             CourseSectionImportPicker(
@@ -1937,32 +1916,26 @@ private struct CourseEditorCuePointListRow: View {
     }
 }
 
-// MARK: - CuePointAddSheet
+// MARK: - CuesheetLayerHeader
 
-private struct CuePointAddSheet: View {
-    @Binding var name: String
-    @Binding var type: String
-    var onAdd: () -> Void
-    var onCancel: () -> Void
+/// 큐시트 목록에서 레이어(섹션)가 바뀌는 자리에 두는 머리글. 섹션 색 막대와 이름, 큐 개수를 보인다.
+private struct CuesheetLayerHeader: View {
+    var group: CourseEditorDraft.CueGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("큐시트 추가").font(.headline)
-            TextField("이름", text: $name)
-                .textFieldStyle(.roundedBorder)
-            Picker("타입", selection: $type) {
-                ForEach(cuePointTypes, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            HStack {
-                Button("취소", action: onCancel)
-                Spacer()
-                Button("추가", action: onAdd)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color(nsColor: SectionPalette.nsColor(group.colorHex)))
+                .frame(width: 3, height: 12)
+            Text(group.name)
+                .font(.caption.bold())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text("\(group.cues.count)개")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .padding(20)
-        .frame(width: 300)
     }
 }
 

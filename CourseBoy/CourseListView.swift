@@ -13,7 +13,7 @@ struct CourseRow: View {
                 .lineLimit(1)
             HStack(spacing: 8) {
                 if course.totalDistanceKm > 0 {
-                    Label(String(format: "%.1f km", course.totalDistanceKm), systemImage: "arrow.right")
+                    Label(formatRouteDistance(course.totalDistanceKm), systemImage: "arrow.right")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

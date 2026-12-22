@@ -64,8 +64,8 @@ struct PinnedPointInspectorView: View {
 
             if let info {
                 section(title: "위치", icon: "location") {
-                    infoRow("시작점으로부터", value: formatKm(info.distanceKm))
-                    infoRow("종료점까지", value: formatKm(max(0, totalKm - info.distanceKm)))
+                    infoRow("시작점으로부터", value: formatRouteDistance(info.distanceKm))
+                    infoRow("종료점까지", value: formatRouteDistance(max(0, totalKm - info.distanceKm)))
                     infoRow("고도", value: formatEle(info.elevationMeters))
                     infoRow("경사", value: formatGrade(info.gradePercent),
                             valueColor: gradeColor(info.gradePercent))
@@ -124,7 +124,7 @@ struct PinnedPointInspectorView: View {
                     .help("선택 해제")
                 }
             }
-            Text(formatKm(distanceKm))
+            Text(formatRouteDistance(distanceKm))
                 .font(.title3.weight(.semibold))
         }
     }
@@ -156,11 +156,6 @@ struct PinnedPointInspectorView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider().padding(.leading, 12) }
-    }
-
-    private func formatKm(_ km: Double) -> String {
-        if km < 1 { return String(format: "%.0f m", km * 1000) }
-        return String(format: "%.2f km", km)
     }
 
     private func formatEle(_ ele: Double?) -> String {

@@ -694,7 +694,7 @@ struct ElevationChartView: View {
             ctx.stroke(tick, with: .color(.secondary.opacity(0.4)),
                        style: StrokeStyle(lineWidth: 0.5))
             // 눈금 레이블
-            let label = km < 1 ? String(format: "%.1fkm", km) : "\(Int(km))km"
+            let label = formatDistanceTick(km)
             ctx.draw(Text(AttributedString(label, attributes: tickAttrs)),
                      at: CGPoint(x: tx + 2, y: bodyBot + 2), anchor: .topLeading)
             km += tickInterval

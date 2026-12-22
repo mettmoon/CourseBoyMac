@@ -203,9 +203,7 @@ struct CourseImageLayerRow: View {
 
     private var widthText: String {
         guard layer.isPlaced else { return "-" }
-        return layer.widthMeters >= 1000
-            ? String(format: "%.2f km", layer.widthMeters / 1000)
-            : String(format: "%.0f m", layer.widthMeters)
+        return formatRouteDistance(layer.widthMeters / 1000)
     }
 
     var body: some View {

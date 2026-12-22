@@ -1939,7 +1939,7 @@ private struct CourseEditorCuePointListRow: View {
                     .lineLimit(1)
                 }
                 if cue.distanceMeters > 0 {
-                    Text(String(format: "%.1f km", cue.distanceMeters / 1000))
+                    Text(formatRouteDistance(cue.distanceMeters / 1000))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -2254,7 +2254,7 @@ private struct CourseEditorCueInspectorView: View {
             }
 
             section(title: "주행 요약", icon: "speedometer") {
-                infoRow("총 거리", value: formatKm(totalKm))
+                infoRow("총 거리", value: formatRouteDistance(totalKm))
                 infoRow("획득고도", value: formatEle(elevation.hasData ? totalGain : nil), valueColor: .red)
                 infoRow("누적 하강", value: formatEle(elevation.hasData ? totalLoss : nil), valueColor: .blue)
                 infoRow("상승 밀도", value: formatElevationDensity(elevation.hasData ? totalGain : nil, totalKm: totalKm))
@@ -2285,7 +2285,7 @@ private struct CourseEditorCueInspectorView: View {
             section(title: "선택한 섹션", icon: "square.stack.3d.up") {
                 infoRow("이름", value: activeSection.displayName(at: activeIndex)
                     + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
-                infoRow("거리", value: formatKm(activeKm))
+                infoRow("거리", value: formatRouteDistance(activeKm))
                 infoRow("획득고도", value: formatEle(draft.elevationGainM(forSectionAt: activeIndex)), valueColor: .red)
                 infoRow("누적 하강", value: formatEle(draft.elevationLossM(forSectionAt: activeIndex)), valueColor: .blue)
                 infoRow("경유지", value: formatCount(activeSection.routePoints.count))
@@ -2352,8 +2352,8 @@ private struct CourseEditorCueInspectorView: View {
             }
 
             section(title: "위치", icon: "location") {
-                infoRow("시작점으로부터", value: formatKm(cueKm))
-                infoRow("종료점까지", value: formatKm(max(0, totalKm - cueKm)))
+                infoRow("시작점으로부터", value: formatRouteDistance(cueKm))
+                infoRow("종료점까지", value: formatRouteDistance(max(0, totalKm - cueKm)))
                 infoRow("고도", value: formatEle(cueEle))
             }
 
@@ -2368,7 +2368,7 @@ private struct CourseEditorCueInspectorView: View {
                 if let prev {
                     let prevName = prev.name.isEmpty ? cuePointLabel(for: prev.pointType) : prev.name
                     infoRow("이름", value: prevName, valueColor: .primary)
-                    infoRow("거리 차이", value: formatKm(max(0, (cue.distanceMeters - prev.distanceMeters) / 1000)))
+                    infoRow("거리 차이", value: formatRouteDistance(max(0, (cue.distanceMeters - prev.distanceMeters) / 1000)))
                     infoRow("고도 차이", value: formatEleDelta(from: prev, to: cue, pts: pts))
                 } else {
                     Text("이전 큐가 없습니다.")
@@ -2383,7 +2383,7 @@ private struct CourseEditorCueInspectorView: View {
                 if let next {
                     let nextName = next.name.isEmpty ? cuePointLabel(for: next.pointType) : next.name
                     infoRow("이름", value: nextName, valueColor: .primary)
-                    infoRow("거리 차이", value: formatKm(max(0, (next.distanceMeters - cue.distanceMeters) / 1000)))
+                    infoRow("거리 차이", value: formatRouteDistance(max(0, (next.distanceMeters - cue.distanceMeters) / 1000)))
                     infoRow("고도 차이", value: formatEleDelta(from: cue, to: next, pts: pts))
                 } else {
                     Text("다음 큐가 없습니다.")
@@ -2435,7 +2435,7 @@ private struct CourseEditorCueInspectorView: View {
             ForEach(shown, id: \.self) { surface in
                 let km = analysis.distanceKm(of: surface)
                 let share = analysis.totalKm > 0 ? km / analysis.totalKm * 100 : 0
-                infoRow(surface.displayName, value: "\(formatKm(km)) (\(String(format: "%.1f", share))%)")
+                infoRow(surface.displayName, value: "\(formatRouteDistance(km)) (\(String(format: "%.1f", share))%)")
             }
         }
     }
@@ -2469,11 +2469,6 @@ private struct CourseEditorCueInspectorView: View {
         .overlay(alignment: .bottom) { Divider().padding(.leading, 12) }
     }
 
-    private func formatKm(_ km: Double) -> String {
-        if km < 1 { return String(format: "%.0f m", km * 1000) }
-        return String(format: "%.2f km", km)
-    }
-
     private func formatEle(_ ele: Double?) -> String {
         guard let ele else { return "—" }
         return String(format: "%.0f m", ele)
@@ -2499,7 +2494,7 @@ private struct CourseEditorCueInspectorView: View {
 
     private func cueSummary(_ cue: CourseCuePoint, trackPoints pts: [TrackPoint]) -> String {
         let km = cueDistanceKm(cue, trackPoints: pts)
-        return "\(formatKm(km)) · \(cueDisplayName(cue))"
+        return "\(formatRouteDistance(km)) · \(cueDisplayName(cue))"
     }
 
     private func cueDisplayName(_ cue: CourseCuePoint) -> String {
@@ -2832,6 +2827,7 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 마우스가 움직일 때마다 다시 만들지 않도록 경로가 바뀔 때만 갱신한다.
         private var courseTrackPoints: [TrackPoint] = []
         private var courseSectionBreaks: Set<Int> = []
+        private let distanceMarkers = DistanceMarkerController()
 
         init(draft: CourseEditorDraft, isCalculatingBinding: Binding<Bool>,
              searchResultsBinding: Binding<[KakaoLocalResult]>,
@@ -2878,6 +2874,7 @@ struct CourseEditMapView: NSViewRepresentable {
             appliedSectionOpacities = sectionOpacities
             rebuildCourseTrack()
             syncCourseEndpoints(in: map)
+            distanceMarkers.setTrack(courseTrackPoints, in: map)
 
             // 사용자 지도 파일 오버레이는 경로와 상관없으므로 남겨 둔다.
             map.removeOverlays(map.routeOverlays)
@@ -3042,6 +3039,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
             imageManipulator.refreshHandles()
+            distanceMarkers.update(in: mapView)
         }
 
         // MARK: 검색 결과 어노테이션
@@ -3845,6 +3843,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 v.zPriority = MKAnnotationViewZPriority(rawValue: 550)
                 return v
             }
+            if let v = distanceMarkerAnnotationView(for: annotation, in: mapView) { return v }
             if let cp = annotation as? CuePointAnnotation {
                 let v = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
                 let glyph = cuePointGlyph(for: cp.cue.pointType)

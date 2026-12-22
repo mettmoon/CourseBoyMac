@@ -258,7 +258,7 @@ private struct SegmentSelectionRow: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(width: 44, alignment: .trailing)
+            .frame(width: 60, alignment: .trailing)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(segment.name)
@@ -284,9 +284,7 @@ private struct SegmentSelectionRow: View {
 
     private var startKmText: String? {
         guard let km = segment.startKm else { return nil }
-        return km < 1
-            ? String(format: "%.2fkm", km)
-            : String(format: "%.1fkm", km)
+        return formatRouteDistance(km)
     }
 
     private var gradeText: String {

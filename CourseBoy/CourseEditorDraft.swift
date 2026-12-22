@@ -803,6 +803,33 @@ final class CourseEditorDraft {
     /// 코스에 넣은 섹션의 큐를 거리 순으로 모은 것. 거리는 코스 전체 기준이다.
     var allCourseCuePoints: [CourseCuePoint] { derived.cuePoints }
 
+    /// 큐시트를 레이어(섹션)별로 나눈 것. 코스에 넣은 섹션 순서이며 큐가 없는 섹션은 뺀다.
+    struct CueGroup: Identifiable {
+        var id: UUID { sectionID }
+        var sectionID: UUID
+        var name: String
+        var colorHex: String?
+        var cues: [CourseCuePoint]
+    }
+
+    var allCourseCueGroups: [CueGroup] {
+        let sections = sections
+        var sectionIDByCueID: [UUID: UUID] = [:]
+        for section in sections where section.isCourse {
+            for cue in section.cuePoints { sectionIDByCueID[cue.id] = section.id }
+        }
+        var cuesBySection: [UUID: [CourseCuePoint]] = [:]
+        for cue in derived.cuePoints {
+            guard let sectionID = sectionIDByCueID[cue.id] else { continue }
+            cuesBySection[sectionID, default: []].append(cue)
+        }
+        return sections.enumerated().compactMap { index, section in
+            guard section.isCourse, let cues = cuesBySection[section.id], !cues.isEmpty else { return nil }
+            return CueGroup(sectionID: section.id, name: section.displayName(at: index),
+                            colorHex: section.colorHex, cues: cues)
+        }
+    }
+
     func elevationGainM(forSectionAt index: Int) -> Double { derived.elevationGainsM[index] }
     func elevationLossM(forSectionAt index: Int) -> Double { derived.elevationLossesM[index] }
 

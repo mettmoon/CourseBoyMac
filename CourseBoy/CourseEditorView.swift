@@ -110,6 +110,8 @@ struct CourseEditorView: View {
     @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
+    /// 코스에서 뺀 섹션의 비포장 구간. 노면 표시를 켰을 때만 구한다.
+    @State private var referenceSurfaces: [UUID: ReferenceSectionSurface] = [:]
     @State private var elevationFillStatus: ElevationFillStatus?
     /// 메뉴로 시킨 고도 새로고침의 상태. 채우기 상태보다 먼저 보여준다.
     @State private var elevationRefreshStatus: ElevationFillStatus?
@@ -195,7 +197,7 @@ struct CourseEditorView: View {
             CourseEditorCuesheetSidebar(
                 draft: draft,
                 selectedImageLayerID: $selectedImageLayerID,
-                hasSurface: surfaceStatus?.analysis != nil,
+                hasSurface: canShowSurface,
                 selectedCueIDs: $selectedCueIDs,
                 onEditCue: { editingCueID = $0 },
                 onSelectSectionRange: { selectSectionRange($0) },
@@ -261,6 +263,9 @@ struct CourseEditorView: View {
         }
         .task(id: CourseSurfaceTaskKey(trackPoints: draft.allCourseTrackPoints)) {
             await loadSurface()
+        }
+        .task(id: referenceSurfaceTaskKey) {
+            await loadReferenceSurfaces()
         }
         .task(id: draft.elevationFillKey) {
             await fillMissingElevations()
@@ -500,6 +505,7 @@ struct CourseEditorView: View {
                                 uniquingKeysWith: { first, _ in first }
                             ),
                             unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
+                            referenceUnpavedRuns: visibleReferenceUnpavedRuns,
                             showsCues: showsCuesheet,
                             imageLayers: draft.imageLayers,
                             selectedImageLayerID: selectedImageLayerID,
@@ -743,6 +749,55 @@ struct CourseEditorView: View {
         let status = await store.surfaceStatus(for: points)
         guard !Task.isCancelled else { return }
         surfaceStatus = status
+    }
+
+    /// 노면 표시를 켤 수 있는지. 코스에 넣은 섹션이 없어도 코스에서 뺀 섹션에 그을 수 있다.
+    private var canShowSurface: Bool {
+        if surfaceStatus?.analysis != nil { return true }
+        return surfaceStatus != .unavailable
+            && MapFileStore.shared.surfaceSource != nil
+            && !draft.referenceTrackPoints.isEmpty
+    }
+
+    private var referenceSurfaceTaskKey: ReferenceSurfaceTaskKey {
+        ReferenceSurfaceTaskKey(
+            isEnabled: showsSurface,
+            sections: showsSurface ? draft.referenceTrackPoints.mapValues { CourseSurfaceTaskKey(trackPoints: $0) } : [:]
+        )
+    }
+
+    /// 지금 경로와 맞는 결과만 지도에 넘긴다. 고친 섹션은 다시 구할 때까지 비포장 표시를 뺀다.
+    private var visibleReferenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]? {
+        guard showsSurface else { return nil }
+        let keys = referenceSurfaceTaskKey.sections
+        let valid = referenceSurfaces.filter { keys[$0.key] == $0.value.key }
+        return valid.isEmpty ? nil : valid.mapValues(\.unpavedRuns)
+    }
+
+    /// 코스에서 뺀 섹션의 노면을 하나씩 구한다. 코스의 노면 비율에는 넣지 않는다.
+    private func loadReferenceSurfaces() async {
+        guard showsSurface else { return }
+        let store = MapFileStore.shared
+        let tracks = draft.referenceTrackPoints
+        let keys = referenceSurfaceTaskKey.sections
+        guard store.surfaceSource != nil else {
+            referenceSurfaces = [:]
+            return
+        }
+        referenceSurfaces = referenceSurfaces.filter { tracks[$0.key] != nil }
+        let pending = draft.sections.map(\.id).filter { id in
+            keys[id] != nil && referenceSurfaces[id]?.key != keys[id]
+        }
+        guard !pending.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        for id in pending {
+            guard !Task.isCancelled, let points = tracks[id], let key = keys[id] else { return }
+            let status = await store.surfaceStatus(for: points)
+            guard !Task.isCancelled else { return }
+            if let analysis = status?.analysis {
+                referenceSurfaces[id] = ReferenceSectionSurface(key: key, unpavedRuns: analysis.unpavedRuns)
+            }
+        }
     }
 
     /// 고도 그래프에 섹션 색을 칠할 구간. 코스에서 뺀 섹션은 코스 거리에 들지 않으므로 뺀다.
@@ -2583,6 +2638,8 @@ struct CourseEditMapView: NSViewRepresentable {
     var sectionOpacities: [UUID: Double] = [:]
     /// 노면 표시를 켰을 때 흰 점선을 그을 비포장 구간. 인덱스는 `draft.allCourseTrackPoints` 기준이다.
     var unpavedRuns: [CourseSurfaceAnalysis.Run]? = nil
+    /// 코스에서 뺀 섹션의 비포장 구간(섹션 ID별). 인덱스는 그 섹션의 `trackPoints` 기준이다. 표시하지 않으면 nil.
+    var referenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]? = nil
     /// 큐시트 핀을 지도에 그릴지.
     var showsCues: Bool = true
     /// 코스 선 밑에 깔아 보는 외부 이미지들.
@@ -2696,6 +2753,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.onSearchInVisibleRect = onSearchInVisibleRect
         context.coordinator.routingProfile = routingProfile
         context.coordinator.drawsSurface = unpavedRuns != nil
+        context.coordinator.referenceUnpavedRuns = referenceUnpavedRuns
         context.coordinator.showsCues = showsCues
         context.coordinator.sectionOpacities = sectionOpacities
         context.coordinator.toolState = toolState
@@ -2704,6 +2762,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.refresh()
         context.coordinator.syncSectionOpacities(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
+        context.coordinator.syncReferenceUnpaved(in: map)
         context.coordinator.arrangeLayers(in: map)
         context.coordinator.updateSearchAnnotations(map: map, results: searchResults)
         context.coordinator.syncFocusedCue(in: map, focusedID: selectedCueID)
@@ -2732,6 +2791,8 @@ struct CourseEditMapView: NSViewRepresentable {
         var appliedMapStyle: AppliedMapStyle?
         /// 비포장 점선을 긋는지. 그으면 코스 선을 더 굵게 긋는다.
         var drawsSurface = false
+        /// 코스에서 뺀 섹션의 비포장 구간. nil이면 표시하지 않는다.
+        var referenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]?
         var showsCues = true
         var sectionOpacities: [UUID: Double] = [:]
         /// 지도의 선에 마지막으로 입힌 불투명도.
@@ -2805,7 +2866,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     return "\(leg.kind.rawValue):\(leg.trackPoints.count):\(first?.lat ?? 0),\(first?.lon ?? 0):\(last?.lat ?? 0),\(last?.lon ?? 0):\(hasEle)"
                 }.joined(separator: ",")
                 return "\(section.id):\(section.colorHex ?? ""):\(section.colorMode.rawValue):\(section.isHidden):\(section.isCourse):\(legs)"
-            }.joined(separator: "|") + "#surface=\(drawsSurface)"
+            }.joined(separator: "|") + "#surface=\(drawsSurface):\(referenceUnpavedRuns != nil)"
             let cueSig = !showsCues ? "hidden" : draft.allCourseCuePoints.map { "\($0.id):\($0.lat),\($0.lon),\($0.pointType),\($0.name)" }.joined(separator: "|")
             let sig = routeSig + "##" + cueSig
             guard sig != builtRouteSignature else {
@@ -2832,7 +2893,11 @@ struct CourseEditMapView: NSViewRepresentable {
             for section in draft.sections where !section.isHidden {
                 let color = SectionPalette.nsColor(section.colorHex)
                 let dashSlot = referenceSectionIDs.firstIndex(of: section.id)
+                // 구간(leg)의 첫 점이 섹션 `trackPoints`의 몇 번째 점인지. 이웃한 구간은 끝점 하나를 함께 쓴다.
+                var nextLegStart = 0
                 for leg in section.legs {
+                    let legStart = nextLegStart
+                    nextLegStart += max(0, leg.trackPoints.count - 1)
                     guard leg.trackPoints.count >= 2 else { continue }
                     let coords = leg.trackPoints.map {
                         CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)
@@ -2844,6 +2909,8 @@ struct CourseEditMapView: NSViewRepresentable {
                         polyline.sectionID = section.id
                         polyline.dashSlot = dashSlot
                         polyline.dashSlotCount = referenceSectionIDs.count
+                        polyline.sectionStartIndex = legStart
+                        polyline.unpavedRanges = referenceUnpavedRanges(for: polyline)
                         map.addOverlay(polyline, level: .aboveRoads)
                         continue
                     }
@@ -3002,6 +3069,26 @@ struct CourseEditMapView: NSViewRepresentable {
                 map.addOverlay(overlay, level: .aboveRoads)
             }
             unpavedOverlay = overlay
+        }
+
+        /// 코스에서 뺀 섹션의 비포장 구간만 바뀌었으면 선을 다시 얹지 않고 흰 심만 다시 긋는다.
+        func syncReferenceUnpaved(in map: MKMapView) {
+            for case let line as SegmentPolyline in map.overlays where line.dashSlot != nil {
+                let ranges = referenceUnpavedRanges(for: line)
+                guard ranges != line.unpavedRanges else { continue }
+                line.unpavedRanges = ranges
+                (map.renderer(for: line) as? ReferenceRouteRenderer)?.setUnpavedRanges(ranges)
+            }
+        }
+
+        /// 섹션 기준 비포장 구간을 이 선의 점 번호로 옮긴다.
+        private func referenceUnpavedRanges(for line: SegmentPolyline) -> [ClosedRange<Int>] {
+            guard let id = line.sectionID, let runs = referenceUnpavedRuns?[id] else { return [] }
+            return runs.compactMap { run in
+                let lower = max(run.startIndex - line.sectionStartIndex, 0)
+                let upper = min(run.endIndex - line.sectionStartIndex, line.pointCount - 1)
+                return lower < upper ? lower...upper : nil
+            }
         }
 
         func updateSearchAnnotations(map: MKMapView, results: [KakaoLocalResult]) {
@@ -3934,6 +4021,21 @@ struct CourseEditMapView: NSViewRepresentable {
                 return r
             }
             if let poly = overlay as? SegmentPolyline {
+                if let slot = poly.dashSlot, referenceUnpavedRuns != nil {
+                    // 노면 표시를 켰을 때의 코스에서 뺀 섹션. 흰 심이 보이도록 조금 더 굵게 긋는다.
+                    let dash = SegmentPolyline.dashLength
+                    let period = dash * CGFloat(poly.dashSlotCount + 1)
+                    let r = ReferenceRouteRenderer(
+                        polyline: poly,
+                        dash: dash,
+                        period: period,
+                        phase: period - dash * CGFloat(slot),
+                        unpavedRanges: poly.unpavedRanges
+                    )
+                    r.strokeColor = strokeColor(for: poly)
+                    r.lineWidth = 4
+                    return r
+                }
                 let r = MKPolylineRenderer(polyline: poly)
                 // 섹션마다 지정한 색으로 그린다. 선택 여부로 흐리게 하거나 굵기를 바꾸지 않는다.
                 r.strokeColor = strokeColor(for: poly)
@@ -4086,6 +4188,10 @@ final class SegmentPolyline: MKPolyline {
     var dashSlot: Int?
     /// 함께 보이는, 코스에서 뺀 섹션 수.
     var dashSlotCount = 1
+    /// 코스에서 뺀 섹션이면 이 선의 첫 점이 섹션 `trackPoints`의 몇 번째 점인지.
+    var sectionStartIndex = 0
+    /// 코스에서 뺀 섹션의 비포장 구간(이 선의 점 번호). 노면 표시를 껐으면 비어 있다.
+    var unpavedRanges: [ClosedRange<Int>] = []
 
     /// 코스에서 뺀 섹션 점선 한 칸의 화면 길이(pt).
     static let dashLength: CGFloat = 4

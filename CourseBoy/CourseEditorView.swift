@@ -10,7 +10,7 @@ import CourseBoyMapFile
 let cuePointTypes: [(value: String, label: String)] = [
     ("Generic",        "일반 지점"),
     ("Summit",         "정상"),
-    ("Valley",         "계곡"),
+    ("Valley",         "저점"),
     ("Water",          "급수대"),
     ("Food",           "보급소"),
     ("Danger",         "위험 구간"),
@@ -908,7 +908,7 @@ struct CourseEditorView: View {
         let startType = (gclass == .up)
             ? Classification.startPointType(category)
             : "Generic"
-        // 종료 PointType — 사양: 'Segment End' 라벨. 시각적으로는 정상/계곡 핀이 자연스럽다.
+        // 종료 PointType — 사양: 'Segment End' 라벨. 시각적으로는 정상/저점 핀이 자연스럽다.
         let endType = (gclass == .down) ? "Valley" : "Summit"
 
         // 시작 이름 = "↗ 1.20km, 5.3% " (RouteWorkspaceView.makeCourseFromRoute 패턴과 동일)

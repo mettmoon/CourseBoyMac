@@ -29,16 +29,6 @@ final class RangeEndpointAnnotation: MKPointAnnotation {
     }
 }
 
-final class CueAnnotation: MKPointAnnotation {
-    let cue: CourseCuePoint
-    init(cue: CourseCuePoint) {
-        self.cue = cue
-        super.init()
-        coordinate = CLLocationCoordinate2D(latitude: cue.lat, longitude: cue.lon)
-        title = cue.name.isEmpty ? cuePointLabel(for: cue.pointType) : cue.name
-    }
-}
-
 final class EndpointAnnotation: MKPointAnnotation {
     enum Kind {
         case start
@@ -490,7 +480,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     var surfaceRuns: [CourseSurfaceAnalysis.Run]? = nil
 
     private var appliedStyle: AppliedMapStyle {
-        AppliedMapStyle(style: mapStyle, flat: tileSource != nil)
+        AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -557,7 +547,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         map.delegate = context.coordinator
         map.showsCompass = true
         map.showsScale = true
-        applyMapStyle(mapStyle, to: map, flat: appliedStyle.flat)
+        applyMapStyle(mapStyle, to: map, flat: appliedStyle.isFlat)
         coordinator.appliedMapStyle = appliedStyle
         map.onRouteMouseMoved = { [weak coordinator] map, point in
             coordinator?.handleMouseMoved(in: map, point: point)
@@ -591,7 +581,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
     func updateNSView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
         if coordinator.appliedMapStyle != appliedStyle {
-            applyMapStyle(mapStyle, to: map, flat: appliedStyle.flat)
+            applyMapStyle(mapStyle, to: map, flat: appliedStyle.isFlat)
             coordinator.appliedMapStyle = appliedStyle
         }
         map.syncMapFileOverlay(tileSource)
@@ -806,7 +796,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         guard newIDs != oldIDs else { return }
 
         map.removeAnnotations(coordinator.cueAnnotations)
-        coordinator.cueAnnotations = cuePoints.map { CueAnnotation(cue: $0) }
+        coordinator.cueAnnotations = cuePoints.map { CuePointAnnotation(cue: $0) }
         map.addAnnotations(coordinator.cueAnnotations)
     }
 
@@ -826,7 +816,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         var sectionOpacities: [Double] = []
         var highlightPolyline: HighlightPolyline?
         var endpointAnnotations: [EndpointAnnotation] = []
-        var cueAnnotations: [CueAnnotation] = []
+        var cueAnnotations: [CuePointAnnotation] = []
         var hoverAnnotation: HoverAnnotation?
         var trackPoints: [TrackPoint] = []
         var discontinuityAfterIndices: Set<Int> = []
@@ -924,7 +914,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
         @objc private func openKakaoRoadview(_ sender: NSMenuItem) {
             guard let coord = sender.representedObject as? CLLocationCoordinate2D else { return }
-            NSWorkspace.shared.open(KakaoLocalSearch.roadvewURL(lat: coord.latitude, lon: coord.longitude))
+            NSWorkspace.shared.open(KakaoLocalSearch.roadviewURL(lat: coord.latitude, lon: coord.longitude))
         }
 
         @objc private func openGoogleMap(_ sender: NSMenuItem) {
@@ -970,14 +960,14 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         func syncFocusedCue(in map: MKMapView, focusedID: UUID?) {
             guard let id = focusedID,
                   let annotation = cueAnnotations.first(where: { $0.cue.id == id }) else {
-                if let selected = map.selectedAnnotations.first as? CueAnnotation {
+                if let selected = map.selectedAnnotations.first as? CuePointAnnotation {
                     map.deselectAnnotation(selected, animated: false)
                 }
                 lastFocusedCueID = nil
                 return
             }
 
-            let alreadySelected = (map.selectedAnnotations.first as? CueAnnotation)?.cue.id == id
+            let alreadySelected = (map.selectedAnnotations.first as? CuePointAnnotation)?.cue.id == id
             if lastFocusedCueID == id, alreadySelected { return }
             lastFocusedCueID = id
 
@@ -1219,7 +1209,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-            guard let cue = view.annotation as? CueAnnotation else { return }
+            guard let cue = view.annotation as? CuePointAnnotation else { return }
             // 같은 cue를 syncFocusedCue가 다시 select하는 경우는 콜백 발생을 피한다.
             if lastFocusedCueID == cue.cue.id { return }
             lastFocusedCueID = cue.cue.id
@@ -1313,7 +1303,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
                 return v
             }
 
-            guard let ca = annotation as? CueAnnotation else { return nil }
+            guard let ca = annotation as? CuePointAnnotation else { return nil }
             let glyph = cuePointGlyph(for: ca.cue.pointType)
             let v = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
             v.clusteringIdentifier = nil

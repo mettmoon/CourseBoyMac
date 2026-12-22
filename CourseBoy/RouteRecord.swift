@@ -56,11 +56,7 @@ final class RouteRecord {
 
     // MARK: - 상태
 
-    enum Status: String {
-        case processing   // 다운로드·세그먼트 수집 중
-        case ready        // 열람·내보내기 가능
-        case failed       // 처리 실패 (재시도 가능)
-    }
+    typealias Status = ImportStatus
 
     var status: Status {
         get { Status(rawValue: statusRaw) ?? .ready }

@@ -51,7 +51,7 @@ func applyMapStyle(_ style: MapStyleOption, to map: MKMapView, flat: Bool = fals
 /// 지도에 마지막으로 적용한 스타일. 같은 값이면 다시 적용하지 않는다.
 struct AppliedMapStyle: Equatable {
     var style: MapStyleOption
-    var flat: Bool
+    var isFlat: Bool
 }
 
 /// 지도 우상단에 띄우는 스타일 전환 메뉴. 부모 ZStack 위에 overlay로 사용한다.

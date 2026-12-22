@@ -28,7 +28,7 @@ enum OSRMRouteProfile: String, CaseIterable, Identifiable, Sendable {
     static let defaultProfile: OSRMRouteProfile = .cycling
 }
 
-enum RouteProfileStorageKey {
+enum OSRMProfileStorageKey {
     static let editor = "routeProfile.editor"
 }
 

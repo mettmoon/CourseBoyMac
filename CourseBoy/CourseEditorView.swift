@@ -102,7 +102,7 @@ struct CourseEditorView: View {
     @State private var mapViewRef: MKMapView?   // 맵 뷰 직접 참조 (검색 시 visible rect 조회용)
 
     @AppStorage(MapStyleStorageKey.editor) private var mapStyleRaw: String = MapStyleOption.standard.rawValue
-    @AppStorage(RouteProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
+    @AppStorage(OSRMProfileStorageKey.editor) private var routeProfileRaw: String = OSRMRouteProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.editor) private var routeEngineRaw: String = RouteEngine.defaultEngine.rawValue
     @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.offlineProfile) private var offlineProfileRaw: String = MapRouteProfile.defaultProfile.rawValue
@@ -415,7 +415,7 @@ struct CourseEditorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("프로필")
                 switch routeEngine.wrappedValue {
-                case .osrm: RouteProfilePicker(selection: routeProfile)
+                case .osrm: OSRMProfilePicker(selection: routeProfile)
                 case .brouter: BRouterProfilePicker(selection: brouterProfile)
                 case .offline: OfflineProfilePicker(selection: offlineProfile)
                 }
@@ -912,7 +912,7 @@ struct CourseEditorView: View {
     }
 
     private func applyExportOptions(_ options: TCXExportOptions, to cuePoints: [CourseCuePoint]) -> [CourseCuePoint] {
-        guard options.useNameAsNotes else { return cuePoints }
+        guard options.usesNameAsNotes else { return cuePoints }
         return cuePoints.map { cue in
             var copy = cue
             copy.notes = cue.name
@@ -1154,7 +1154,7 @@ private struct UndoRedoButtons: View {
     }
 }
 
-private struct RouteProfilePicker: View {
+private struct OSRMProfilePicker: View {
     @Binding var selection: OSRMRouteProfile
 
     var body: some View {
@@ -2700,8 +2700,8 @@ struct CourseEditMapView: NSViewRepresentable {
         map.delegate = context.coordinator
         map.showsCompass = true
         map.showsScale = true
-        let style = AppliedMapStyle(style: mapStyle, flat: tileSource != nil)
-        applyMapStyle(mapStyle, to: map, flat: style.flat)
+        let style = AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
+        applyMapStyle(mapStyle, to: map, flat: style.isFlat)
         context.coordinator.appliedMapStyle = style
         context.coordinator.mapView = map
         DispatchQueue.main.async { mapViewRef = map }
@@ -2728,9 +2728,9 @@ struct CourseEditMapView: NSViewRepresentable {
     }
 
     func updateNSView(_ map: MKMapView, context: Context) {
-        let style = AppliedMapStyle(style: mapStyle, flat: tileSource != nil)
+        let style = AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
         if context.coordinator.appliedMapStyle != style {
-            applyMapStyle(mapStyle, to: map, flat: style.flat)
+            applyMapStyle(mapStyle, to: map, flat: style.isFlat)
             context.coordinator.appliedMapStyle = style
         }
         map.syncMapFileOverlay(tileSource)
@@ -2916,7 +2916,7 @@ struct CourseEditMapView: NSViewRepresentable {
                         }
                         for run in RouteGradeColoring.runs(for: points) {
                             let runCoords = Array(coords[run.startIndex...run.endIndex])
-                            let polyline = SegmentPolyline(coordinates: runCoords, count: runCoords.count)
+                            let polyline = CourseLegPolyline(coordinates: runCoords, count: runCoords.count)
                             polyline.kind = leg.kind
                             polyline.color = run.band.color
                             polyline.sectionID = section.id
@@ -2924,7 +2924,7 @@ struct CourseEditMapView: NSViewRepresentable {
                         }
                         continue
                     }
-                    let polyline = SegmentPolyline(coordinates: coords, count: coords.count)
+                    let polyline = CourseLegPolyline(coordinates: coords, count: coords.count)
                     polyline.kind = leg.kind
                     polyline.color = color
                     polyline.sectionID = section.id
@@ -2999,7 +2999,7 @@ struct CourseEditMapView: NSViewRepresentable {
             for overlay in level {
                 if let image = overlay as? CourseImageOverlay {
                     images[image.layer.id] = image
-                } else if let line = overlay as? SegmentPolyline, let id = line.sectionID {
+                } else if let line = overlay as? CourseLegPolyline, let id = line.sectionID {
                     lines[id, default: []].append(line)
                 } else if let casing = overlay as? RouteCasingPolyline, let id = casing.sectionID {
                     casings[id] = casing
@@ -3017,7 +3017,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 if let unpaved = referenceUnpavedOverlays[id] { desired.append(unpaved) }
             }
             let managed = level.filter { overlay in
-                if overlay is CourseImageOverlay || overlay is SegmentPolyline { return true }
+                if overlay is CourseImageOverlay || overlay is CourseLegPolyline { return true }
                 if overlay is RouteCasingPolyline { return true }
                 if let unpaved = overlay as? CourseUnpavedMultiPolyline { return unpaved.sectionID != nil }
                 return overlay is RouteDirectionPolyline
@@ -3781,7 +3781,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         @objc private func openKakaoRoadview(_ sender: NSMenuItem) {
             guard let coord = sender.representedObject as? CLLocationCoordinate2D else { return }
-            NSWorkspace.shared.open(KakaoLocalSearch.roadvewURL(lat: coord.latitude, lon: coord.longitude))
+            NSWorkspace.shared.open(KakaoLocalSearch.roadviewURL(lat: coord.latitude, lon: coord.longitude))
         }
 
         @objc private func openGoogleMap(_ sender: NSMenuItem) {
@@ -4028,7 +4028,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 r.lineCap = .round; r.lineJoin = .round
                 return r
             }
-            if let poly = overlay as? SegmentPolyline {
+            if let poly = overlay as? CourseLegPolyline {
                 let r = MKPolylineRenderer(polyline: poly)
                 // 섹션마다 지정한 색으로 그린다. 선택 여부로 흐리게 하거나 굵기를 바꾸지 않는다.
                 r.strokeColor = strokeColor(for: poly)
@@ -4044,7 +4044,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         // MARK: 섹션 투명도
 
-        private func strokeColor(for polyline: SegmentPolyline) -> NSColor {
+        private func strokeColor(for polyline: CourseLegPolyline) -> NSColor {
             let opacity = polyline.sectionID.flatMap { sectionOpacities[$0] } ?? 1
             return polyline.color.withAlphaComponent(polyline.color.alphaComponent * opacity)
         }
@@ -4063,7 +4063,7 @@ struct CourseEditMapView: NSViewRepresentable {
             guard appliedSectionOpacities != sectionOpacities else { return }
             appliedSectionOpacities = sectionOpacities
             for overlay in map.overlays {
-                if let line = overlay as? SegmentPolyline,
+                if let line = overlay as? CourseLegPolyline,
                    let renderer = map.renderer(for: line) as? MKPolylineRenderer {
                     renderer.strokeColor = strokeColor(for: line)
                     renderer.setNeedsDisplay()
@@ -4173,7 +4173,7 @@ final class CuePointAnnotation: MKPointAnnotation {
     }
 }
 
-final class SegmentPolyline: MKPolyline {
+final class CourseLegPolyline: MKPolyline {
     var kind: CourseLeg.Kind = .routed
     var color: NSColor = SectionPalette.nsColor(nil)
     /// 이 선이 속한 섹션. 섹션별 투명도와 레이어 순서를 찾는 데 쓴다.

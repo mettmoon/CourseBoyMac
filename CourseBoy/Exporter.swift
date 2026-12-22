@@ -7,7 +7,7 @@ extension UTType {
 }
 
 struct TCXExportOptions {
-    var useNameAsNotes: Bool = false
+    var usesNameAsNotes: Bool = false
 }
 
 /// 저장된 TCX 산출물을 사용자 선택 폴더에 파일로 내보낸다.
@@ -119,7 +119,7 @@ private final class TCXExportAccessoryView: NSView {
     private let nameAsNotesCheckbox: NSButton
 
     var options: TCXExportOptions {
-        TCXExportOptions(useNameAsNotes: nameAsNotesCheckbox.state == .on)
+        TCXExportOptions(usesNameAsNotes: nameAsNotesCheckbox.state == .on)
     }
 
     init() {

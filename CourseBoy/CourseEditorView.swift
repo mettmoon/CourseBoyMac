@@ -4002,7 +4002,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? OpenStreetMapTileOverlay {
-                return MKTileOverlayRenderer(tileOverlay: tiles)
+                return tiles.makeRenderer()
             }
             if let tiles = overlay as? GarminTileOverlay {
                 return MapOverlayTone.makeRenderer(for: tiles)

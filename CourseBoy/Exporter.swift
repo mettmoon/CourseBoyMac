@@ -8,6 +8,7 @@ extension UTType {
 
 struct TCXExportOptions {
     var usesNameAsNotes: Bool = false
+    var simplification = CourseExportSimplification()
 }
 
 /// 저장된 TCX 산출물을 사용자 선택 폴더에 파일로 내보낸다.
@@ -36,63 +37,56 @@ enum Exporter {
         }
     }
 
-    @MainActor
-    @discardableResult
-    static func saveSingle(filename: String, data: Data) -> Bool {
-        saveTCX(filename: filename, data: data)
-    }
-
-    @MainActor
-    @discardableResult
-    static func saveTCX(filename: String, data: Data) -> Bool {
-        saveTCX(filename: filename) { _ in data }
-    }
-
     /// TCX 저장 패널을 띄우고, 사용자가 선택한 옵션을 dataBuilder에 전달해 실제 데이터를 생성한다.
-    /// dataBuilder가 nil을 반환하면 저장이 취소된다.
+    /// dataBuilder가 nil을 반환하면 저장이 취소된다. 패널에 파일 용량을 미리 보여 줄 때도 dataBuilder를 쓴다.
+    /// - Parameter hasSurface: 코스에 노면 정보가 있는지. 있으면 비포장 구간의 밀도를 따로 고를 수 있다.
     @MainActor
     @discardableResult
-    static func saveTCX(filename: String, dataBuilder: (TCXExportOptions) -> Data?) -> Bool {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.tcx]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = sanitizedFilename(filename) + ".tcx"
-        panel.prompt = "저장"
-        panel.message = "TCX 파일로 저장할 위치를 선택하세요"
+    static func saveTCX(
+        filename: String,
+        hasSurface: Bool,
+        dataBuilder: @escaping (TCXExportOptions) -> Data?
+    ) -> Bool {
+        save(
+            filename: filename, type: .tcx, extension: "tcx", message: "TCX 파일로 저장할 위치를 선택하세요",
+            accessory: CourseExportAccessoryView(hasSurface: hasSurface, showsNameAsNotes: true, dataBuilder: dataBuilder)
+        )
+    }
 
-        let accessory = TCXExportAccessoryView()
+    @MainActor
+    @discardableResult
+    static func saveGPX(
+        filename: String,
+        hasSurface: Bool,
+        dataBuilder: @escaping (CourseExportSimplification) -> Data?
+    ) -> Bool {
+        save(
+            filename: filename, type: .gpx, extension: "gpx", message: "GPX 파일로 저장할 위치를 선택하세요",
+            accessory: CourseExportAccessoryView(hasSurface: hasSurface, showsNameAsNotes: false) { options in
+                dataBuilder(options.simplification)
+            }
+        )
+    }
+
+    @MainActor
+    private static func save(
+        filename: String,
+        type: UTType,
+        extension fileExtension: String,
+        message: String,
+        accessory: CourseExportAccessoryView
+    ) -> Bool {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [type]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = sanitizedFilename(filename) + "." + fileExtension
+        panel.prompt = "저장"
+        panel.message = message
         panel.accessoryView = accessory
 
         guard panel.runModal() == .OK, let url = panel.url else { return false }
-
-        let options = accessory.options
-        guard let data = dataBuilder(options) else {
-            NSSound.beep()
-            return false
-        }
-
-        do {
-            try data.write(to: url)
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-            return true
-        } catch {
-            NSSound.beep()
-            return false
-        }
-    }
-
-    @MainActor
-    @discardableResult
-    static func saveGPX(filename: String, dataBuilder: () -> Data?) -> Bool {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.gpx]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = sanitizedFilename(filename) + ".gpx"
-        panel.prompt = "저장"
-        panel.message = "GPX 파일로 저장할 위치를 선택하세요"
-
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
-        guard let data = dataBuilder() else {
+        accessory.rememberSelection()
+        guard let data = accessory.makeData() else {
             NSSound.beep()
             return false
         }
@@ -115,27 +109,141 @@ enum Exporter {
     }
 }
 
-private final class TCXExportAccessoryView: NSView {
-    private let nameAsNotesCheckbox: NSButton
+/// 저장 패널 아래에 붙는 내보내기 옵션. 고른 밀도는 다음 내보내기까지 기억한다.
+private final class CourseExportAccessoryView: NSView {
+    private static let densityKey = "courseExportDensity"
+    private static let unpavedDensityKey = "courseExportUnpavedDensity"
 
-    var options: TCXExportOptions {
-        TCXExportOptions(usesNameAsNotes: nameAsNotesCheckbox.state == .on)
+    private let hasSurface: Bool
+    private let dataBuilder: (TCXExportOptions) -> Data?
+    private let densityPopUp = NSPopUpButton()
+    private let unpavedPopUp = NSPopUpButton()
+    private let summaryLabel = NSTextField(labelWithString: "")
+    private let nameAsNotesCheckbox = NSButton(
+        checkboxWithTitle: "메모의 내용을 name과 같게함", target: nil, action: nil
+    )
+    /// 덜어내지 않았을 때의 파일 용량. 메모 옵션에 따라 달라지므로 옵션별로 한 번씩만 만든다.
+    private var originalByteCounts: [Bool: Int] = [:]
+
+    private var options: TCXExportOptions {
+        let densities = CourseExportDensity.allCases
+        return TCXExportOptions(
+            usesNameAsNotes: nameAsNotesCheckbox.state == .on,
+            simplification: CourseExportSimplification(
+                density: densities[max(0, densityPopUp.indexOfSelectedItem)],
+                unpavedDensity: hasSurface ? densities[max(0, unpavedPopUp.indexOfSelectedItem)] : nil
+            )
+        )
     }
 
-    init() {
-        nameAsNotesCheckbox = NSButton(checkboxWithTitle: "메모의 내용을 name과 같게함", target: nil, action: nil)
-        nameAsNotesCheckbox.translatesAutoresizingMaskIntoConstraints = false
-        super.init(frame: NSRect(x: 0, y: 0, width: 360, height: 40))
-        addSubview(nameAsNotesCheckbox)
+    init(hasSurface: Bool, showsNameAsNotes: Bool, dataBuilder: @escaping (TCXExportOptions) -> Data?) {
+        self.hasSurface = hasSurface
+        self.dataBuilder = dataBuilder
+        super.init(frame: .zero)
+
+        let defaults = UserDefaults.standard
+        let densities = CourseExportDensity.allCases
+        let density = defaults.string(forKey: Self.densityKey).flatMap(CourseExportDensity.init) ?? .standard
+        // 비포장 밀도를 고른 적이 없으면 포장 구간과 같은 값에서 시작한다.
+        let unpavedDensity = defaults.string(forKey: Self.unpavedDensityKey).flatMap(CourseExportDensity.init) ?? density
+
+        densityPopUp.addItems(withTitles: densities.map(\.label))
+        densityPopUp.selectItem(at: densities.firstIndex(of: density) ?? 0)
+        unpavedPopUp.addItems(withTitles: densities.map(\.label))
+        unpavedPopUp.selectItem(at: densities.firstIndex(of: unpavedDensity) ?? 0)
+        for control in [densityPopUp, unpavedPopUp, nameAsNotesCheckbox] {
+            control.target = self
+            control.action = #selector(selectionChanged)
+        }
+        summaryLabel.textColor = .secondaryLabelColor
+        summaryLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+
+        // 노면 정보가 있으면 `포인트 밀도` 아래에 포장·비포장 구간을 묶고, 없으면 한 줄로 둔다.
+        var rows: [[NSView]] = []
+        if hasSurface {
+            let header = NSTextField(labelWithString: "포인트 밀도")
+            header.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+            rows.append([header, NSGridCell.emptyContentView])
+            rows.append([NSTextField(labelWithString: "포장 구간:"), densityPopUp])
+            rows.append([NSTextField(labelWithString: "비포장 구간:"), unpavedPopUp])
+        } else {
+            rows.append([NSTextField(labelWithString: "포인트 밀도:"), densityPopUp])
+        }
+        rows.append([NSGridCell.emptyContentView, summaryLabel])
+        if showsNameAsNotes {
+            rows.append([NSGridCell.emptyContentView, nameAsNotesCheckbox])
+        }
+
+        let grid = NSGridView(views: rows)
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.rowSpacing = 6
+        grid.columnSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        if hasSurface {
+            grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 2), verticalRange: NSRange(location: 0, length: 1))
+            grid.cell(atColumnIndex: 0, rowIndex: 0).xPlacement = .leading
+        }
+        if showsNameAsNotes {
+            grid.row(at: rows.count - 1).topPadding = 6
+        }
+        addSubview(grid)
         NSLayoutConstraint.activate([
-            nameAsNotesCheckbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            nameAsNotesCheckbox.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
-            nameAsNotesCheckbox.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            nameAsNotesCheckbox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
+            grid.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 420),
         ])
+        updateSummary()
+        setFrameSize(fittingSize)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 지금 고른 옵션으로 내보낼 데이터.
+    func makeData() -> Data? {
+        dataBuilder(options)
+    }
+
+    func rememberSelection() {
+        let selection = options.simplification
+        let defaults = UserDefaults.standard
+        defaults.set(selection.density.rawValue, forKey: Self.densityKey)
+        // 노면 정보가 없는 코스에서는 메뉴가 보이지 않으므로 전에 고른 값을 그대로 둔다.
+        if let unpavedDensity = selection.unpavedDensity {
+            defaults.set(unpavedDensity.rawValue, forKey: Self.unpavedDensityKey)
+        }
+    }
+
+    @objc private func selectionChanged() {
+        updateSummary()
+    }
+
+    private func updateSummary() {
+        let options = options
+        guard let original = originalByteCount(usesNameAsNotes: options.usesNameAsNotes),
+              let exported = dataBuilder(options)?.count else {
+            summaryLabel.stringValue = ""
+            return
+        }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        let text = { (bytes: Int) in formatter.string(fromByteCount: Int64(bytes)) }
+        if exported >= original {
+            summaryLabel.stringValue = "파일 용량 \(text(original)) (원본 그대로)"
+        } else {
+            let percent = Int((Double(exported) / Double(original) * 100).rounded())
+            summaryLabel.stringValue = "파일 용량 \(text(original)) → \(text(exported)) (\(percent)%)"
+        }
+    }
+
+    private func originalByteCount(usesNameAsNotes: Bool) -> Int? {
+        if let cached = originalByteCounts[usesNameAsNotes] { return cached }
+        let count = dataBuilder(TCXExportOptions(usesNameAsNotes: usesNameAsNotes, simplification: .original))?.count
+        originalByteCounts[usesNameAsNotes] = count
+        return count
     }
 }

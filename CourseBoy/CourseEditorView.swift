@@ -886,10 +886,10 @@ struct CourseEditorView: View {
             return
         }
 
-        Exporter.saveTCX(filename: title) { options in
+        Exporter.saveTCX(filename: title, hasSurface: hasExportSurface) { options in
             return try? CourseTCXFileCoder.makeTCXData(
                 title: title,
-                tracks: draft.allCourseSectionTrackPoints,
+                tracks: exportTracks(options.simplification),
                 trackNames: draft.allCourseSectionNames,
                 cuePoints: applyExportOptions(options, to: draft.allCourseCuePoints)
             )
@@ -903,13 +903,31 @@ struct CourseEditorView: View {
             return
         }
 
-        Exporter.saveGPX(filename: title) {
+        Exporter.saveGPX(filename: title, hasSurface: hasExportSurface) { simplification in
             try? CourseGPXFileCoder.makeGPXData(
                 title: title,
-                tracks: draft.allCourseSectionTrackPoints,
+                tracks: exportTracks(simplification),
                 cuePoints: draft.allCourseCuePoints
             )
         }
+    }
+
+    /// 비포장 구간(코스 누적거리). 노면 정보가 없거나 아직 구하는 중이면 비어 있다.
+    private var exportUnpavedRangesKm: [ClosedRange<Double>] {
+        surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? []
+    }
+
+    /// 노면 정보가 있으면 저장 패널에서 비포장 구간의 밀도를 따로 고를 수 있다.
+    private var hasExportSurface: Bool { surfaceStatus?.analysis != nil }
+
+    /// 저장 패널에서 고른 밀도로 덜어낸 섹션별 트랙. 편집 중인 코스는 바뀌지 않는다.
+    private func exportTracks(_ simplification: CourseExportSimplification) -> [[TrackPoint]] {
+        CourseTrackSimplifier.simplify(
+            tracks: draft.allCourseSectionTrackPoints,
+            cuePoints: draft.allCourseCuePoints,
+            unpavedRangesKm: exportUnpavedRangesKm,
+            options: simplification
+        )
     }
 
     private func applyExportOptions(_ options: TCXExportOptions, to cuePoints: [CourseCuePoint]) -> [CourseCuePoint] {

@@ -4,8 +4,9 @@ import CourseBoyKit
 
 // MARK: - CourseRoutePoint
 
-/// 사용자가 맵 클릭으로 추가한 경유지 (RoutePoint).
-/// 인접 RoutePoint 간 OSRM으로 실제 경로를 계산해 trackSegments에 캐시한다.
+/// 사용자가 맵 클릭으로 추가한 경유지 (RoutePoint). 섹션(`CourseSection`)에 속한다.
+/// 이웃한 두 RoutePoint 사이의 실제 경로는 고른 라우팅 엔진(`CourseRouter`)으로 구해
+/// 같은 섹션의 `legs`에 담는다. `legs[i]`가 `routePoints[i]`와 `routePoints[i + 1]`을 잇는다.
 struct CourseRoutePoint: Codable, Identifiable, Sendable, Equatable {
     var id: UUID = UUID()
     var lat: Double

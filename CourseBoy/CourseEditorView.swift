@@ -472,7 +472,12 @@ struct CourseEditorView: View {
                     selectedCueIDs: selectedCueIDs,
                     selectedLayerIDs: selectedLayerIDs,
                     surfaceStatus: surfaceStatus,
-                    onEditCue: { editingCueID = $0 }
+                    onEditCue: { editingCueID = $0 },
+                    onClearCues: { selectedCueIDs.removeAll() },
+                    onClearLayers: {
+                        selectedLayerIDs = []
+                        draft.isSectionSelectionCleared = true
+                    }
                 )
             }
         }
@@ -1332,6 +1337,8 @@ private struct CourseEditorCuesheetSidebar: View {
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     /// 목록 선택을 마지막으로 바꾼 클릭. 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
     @State private var lastSelectionClick: (eventNumber: Int?, time: Date)?
+    /// 큐시트 목록 선택을 마지막으로 바꾼 클릭.
+    @State private var lastCueSelectionClick: (eventNumber: Int?, time: Date)?
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
     @FocusState private var isRenameFieldFocused: Bool
@@ -1372,7 +1379,7 @@ private struct CourseEditorCuesheetSidebar: View {
             } else {
                 // 두 개를 고르면 그 사이가 구간으로 선택된다.
                 // 레이어(섹션)마다 머리글을 달아 어느 레이어의 큐인지 구분한다.
-                List(selection: $selectedCueIDs) {
+                List(selection: cueSelection) {
                     ForEach(draft.allCourseCueGroups) { group in
                         Section {
                             ForEach(group.cues) { cue in
@@ -1382,6 +1389,9 @@ private struct CourseEditorCuesheetSidebar: View {
                                     onEdit: { onEditCue(cue.id) },
                                     onDelete: { draft.removeCuePoints(ids: [cue.id]) }
                                 )
+                                // 글자가 없는 자리를 눌러도 다시 누르기가 듣게 줄 전체를 누르는 자리로 삼는다.
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(TapGesture().onEnded { deselectCueIfAlreadySelected(cue.id) })
                                 .tag(cue.id)
                             }
                             .onDelete { offsets in
@@ -1426,6 +1436,38 @@ private struct CourseEditorCuesheetSidebar: View {
         }
     }
 
+    // MARK: 큐시트 목록
+
+    /// 목록에서 고른 클릭을 적어 두어, 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
+    private var cueSelection: Binding<Set<UUID>> {
+        Binding(
+            get: { selectedCueIDs },
+            set: { newValue in
+                selectedCueIDs = newValue
+                lastCueSelectionClick = Self.selectionClickStamp()
+            }
+        )
+    }
+
+    /// 이미 혼자 골라져 있던 큐를 다시 누르면 선택을 푼다. 방금 그 클릭으로 고른 것이면 그대로 둔다.
+    private func deselectCueIfAlreadySelected(_ id: UUID) {
+        guard selectedCueIDs == [id], !Self.isSameClick(as: lastCueSelectionClick) else { return }
+        selectedCueIDs = []
+    }
+
+    private static func selectionClickStamp() -> (eventNumber: Int?, time: Date) {
+        let event = NSApp.currentEvent
+        let isMouse = event.map { [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains($0.type) } ?? false
+        return (isMouse ? event?.eventNumber : nil, Date())
+    }
+
+    /// 지금 처리 중인 클릭이 목록 선택을 마지막으로 바꾼 그 클릭인지.
+    private static func isSameClick(as last: (eventNumber: Int?, time: Date)?) -> Bool {
+        guard let last else { return false }
+        if let number = last.eventNumber, number == NSApp.currentEvent?.eventNumber { return true }
+        return Date().timeIntervalSince(last.time) < 0.3
+    }
+
     // MARK: 레이어 목록
 
     /// 레이어 목록에서 지금 고른 것 가운데 아직 남아 있는 것.
@@ -1440,9 +1482,7 @@ private struct CourseEditorCuesheetSidebar: View {
             set: { newValue in
                 let added = newValue.subtracting(selectedLayerIDs)
                 selectedLayerIDs = newValue
-                let event = NSApp.currentEvent
-                let isMouse = event.map { [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains($0.type) } ?? false
-                lastSelectionClick = (isMouse ? event?.eventNumber : nil, Date())
+                lastSelectionClick = Self.selectionClickStamp()
                 // ⌘클릭이나 빈 곳 클릭으로 모두 풀면 지도의 선택 표시도 끈다.
                 if newValue.isEmpty { draft.isSectionSelectionCleared = true }
                 let target = draft.sections.first { added.contains($0.id) }
@@ -1679,11 +1719,7 @@ private struct CourseEditorCuesheetSidebar: View {
 
     /// 이미 혼자 골라져 있던 섹션을 다시 누르면 선택을 푼다. 방금 그 클릭으로 고른 것이면 그대로 둔다.
     private func deselectIfAlreadySelected(_ id: UUID) {
-        guard selectedLayerIDs == [id] else { return }
-        if let last = lastSelectionClick {
-            if let number = last.eventNumber, number == NSApp.currentEvent?.eventNumber { return }
-            if Date().timeIntervalSince(last.time) < 0.3 { return }
-        }
+        guard selectedLayerIDs == [id], !Self.isSameClick(as: lastSelectionClick) else { return }
         selectedLayerIDs = []
         draft.isSectionSelectionCleared = true
     }
@@ -2346,6 +2382,10 @@ private struct CourseEditorInspectorView: View {
     /// 지도 파일로 구한 노면. nil이면 노면 섹션을 보이지 않는다.
     var surfaceStatus: CourseSurfaceStatus? = nil
     var onEditCue: (UUID) -> Void
+    /// 큐시트 탭의 "선택해제"를 눌렀을 때 부른다.
+    var onClearCues: () -> Void = {}
+    /// 레이어 탭의 "선택해제"를 눌렀을 때 부른다.
+    var onClearLayers: () -> Void = {}
 
     private var sortedCues: [CourseCuePoint] { draft.allCourseCuePoints }
 
@@ -2427,6 +2467,27 @@ private struct CourseEditorInspectorView: View {
         }
     }
 
+    /// 고른 것이 있을 때 탭 맨 위에 두는 머리글. 선택 구간 탭처럼 "선택해제"를 단다.
+    private func selectionHeader(_ title: String, systemImage: String, onClear: @escaping () -> Void) -> some View {
+        HStack {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                onClear()
+            } label: {
+                HStack(spacing: 3) {
+                    Text("선택해제").font(.caption)
+                    Image(systemName: "xmark.circle.fill")
+                }
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("선택 해제")
+        }
+    }
+
     // MARK: 큐시트 탭
 
     @ViewBuilder
@@ -2434,8 +2495,11 @@ private struct CourseEditorInspectorView: View {
         let selected = sortedCues.filter { selectedCueIDs.contains($0.id) }
         if selected.count == 1, let cue = selected.first {
             ScrollView {
-                cueDetail(cue: cue)
-                    .padding(16)
+                VStack(alignment: .leading, spacing: 12) {
+                    selectionHeader("선택한 큐시트", systemImage: "list.bullet.rectangle", onClear: onClearCues)
+                    cueDetail(cue: cue)
+                }
+                .padding(16)
             }
         } else if selected.isEmpty {
             CourseInspectorEmptyView(
@@ -2446,6 +2510,8 @@ private struct CourseEditorInspectorView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    selectionHeader("선택한 큐시트", systemImage: "list.bullet.rectangle", onClear: onClearCues)
+                        .padding(.bottom, -8)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("큐시트 \(selected.count)개 선택")
                             .font(.title3.weight(.semibold))
@@ -2471,7 +2537,8 @@ private struct CourseEditorInspectorView: View {
         let selected = draft.layers.filter { selectedLayerIDs.contains($0.id) }
         if selected.count == 1, let layer = selected.first {
             ScrollView {
-                Group {
+                VStack(alignment: .leading, spacing: 12) {
+                    selectionHeader("선택한 레이어", systemImage: "square.stack.3d.up", onClear: onClearLayers)
                     switch layer {
                     case .section(let section, let index): sectionDetail(section, index: index)
                     case .image(let image): imageDetail(image)
@@ -2487,8 +2554,11 @@ private struct CourseEditorInspectorView: View {
             )
         } else {
             ScrollView {
-                multipleLayersDetail(selected)
-                    .padding(16)
+                VStack(alignment: .leading, spacing: 12) {
+                    selectionHeader("선택한 레이어", systemImage: "square.stack.3d.up", onClear: onClearLayers)
+                    multipleLayersDetail(selected)
+                }
+                .padding(16)
             }
         }
     }

@@ -1575,6 +1575,8 @@ private struct CourseEditorCuesheetSidebar: View {
             if renamingSectionID == section.id {
                 TextField("섹션 \(index + 1)", text: $renameText)
                     .textFieldStyle(.roundedBorder)
+                    // 옆의 빈 칸과 너비를 반씩 나누지 않고, 입력 칸이 거리 앞까지 남는 너비를 다 쓴다.
+                    .layoutPriority(1)
                     .focused($isRenameFieldFocused)
                     .onSubmit { commitSectionRename() }
                     .onExitCommand { renamingSectionID = nil }

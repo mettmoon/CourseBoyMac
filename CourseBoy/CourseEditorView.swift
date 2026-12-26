@@ -204,7 +204,9 @@ struct CourseEditorView: View {
                 onRefreshSectionElevation: { sectionID, source in
                     refreshElevations(from: source, sectionID: sectionID)
                 },
-                canRefreshElevation: elevationRefreshStatus != .loading && elevationRefreshStatus != .failed
+                canRefreshElevation: elevationRefreshStatus != .loading && elevationRefreshStatus != .failed,
+                routingChoice: routingChoice,
+                isCalculating: $isCalculating
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
@@ -1260,6 +1262,13 @@ private struct CourseEditorCuesheetSidebar: View {
     var onRefreshSectionElevation: (UUID, ElevationSource) -> Void = { _, _ in }
     /// 고도 새로고침을 시작할 수 있는지(다른 새로고침이 돌고 있지 않은지).
     var canRefreshElevation: Bool = true
+    /// 섹션을 합칠 때 사이를 경로로 이으면 쓰는 엔진·프로필.
+    var routingChoice: RouteRoutingChoice = .defaultChoice
+    /// 지도에 "경로 계산 중…"을 띄우는 값. 합치면서 경로를 찾는 동안 켠다.
+    @Binding var isCalculating: Bool
+
+    /// 섹션을 합칠 때 사이를 경로로 이을지. 마지막으로 고른 값을 기억한다.
+    @AppStorage("sectionMerge.routesGaps") private var mergeRoutesGaps = false
 
     /// 경로 색 설정. 모든 코스 창이 함께 쓴다.
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
@@ -1623,9 +1632,44 @@ private struct CourseEditorCuesheetSidebar: View {
         }
     }
 
+    /// 합치기 전에 확인을 받는다. "경로 찾아 그리기"를 켜면 섹션 사이를 직선 대신 찾은 경로로 잇는다.
     private func mergeLayers(_ ids: Set<UUID>) {
-        draft.mergeSections(ids: ids)
-        selectedLayerIDs = [draft.selectedSectionID]
+        guard draft.canMergeSections(ids: ids), !isCalculating else { return }
+        let gaps = draft.mergeGaps(ids: ids)
+
+        let alert = NSAlert()
+        alert.messageText = "섹션 \(ids.count)개를 합칠까요?"
+        alert.informativeText = "목록 순서대로 이어 맨 위 섹션 하나로 만듭니다. 섹션 사이는 직선으로 잇고, 아래를 켜면 경로를 찾아 잇습니다."
+        alert.addButton(withTitle: "합치기")
+        alert.addButton(withTitle: "취소")
+        let routeCheckbox = NSButton(checkboxWithTitle: "경로 찾아 그리기", target: nil, action: nil)
+        routeCheckbox.state = mergeRoutesGaps ? .on : .off
+        routeCheckbox.toolTip = "섹션 사이를 직선 대신 지금 고른 라우팅 엔진이 찾은 경로로 잇습니다."
+        alert.accessoryView = routeCheckbox
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let routesGaps = routeCheckbox.state == .on
+        mergeRoutesGaps = routesGaps
+        guard routesGaps, !gaps.isEmpty else {
+            draft.mergeSections(ids: ids)
+            selectedLayerIDs = [draft.selectedSectionID]
+            return
+        }
+
+        let profile = routingChoice
+        isCalculating = true
+        Task {
+            var bridges: [CourseMergeBridge] = []
+            for gap in gaps {
+                let points = await CourseRouter.route(from: gap.from, to: gap.to, profile: profile)
+                bridges.append(CourseMergeBridge(from: gap.from, to: gap.to, trackPoints: points))
+            }
+            // 경로를 찾는 사이 섹션이 바뀌었으면, 끝점이 그대로인 틈만 경로로 잇고 나머지는 직선으로 잇는다.
+            isCalculating = false
+            guard draft.canMergeSections(ids: ids) else { return }
+            draft.mergeSections(ids: ids, routedBridges: bridges)
+            selectedLayerIDs = [draft.selectedSectionID]
+        }
     }
 
     /// 고른 레이어를 지운다. 고른 것이 없으면 편집 중인 섹션을 지운다.

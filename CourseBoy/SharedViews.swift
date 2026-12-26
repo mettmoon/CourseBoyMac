@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import MapKit
 import CourseBoyKit
 
@@ -520,6 +521,45 @@ extension View {
 enum CuesheetDisplay {
     static let showsOnMapStorageKey = "cuesheet.showsOnMap"
     static let showsOnElevationStorageKey = "cuesheet.showsOnElevation"
+
+    /// 지도 위 큐 마커의 크기. 설정에서 바꾼다.
+    static let markerScaleStorageKey = "cuesheet.markerScale"
+    static let defaultMarkerScale = 1.0
+    static let markerScaleRange = 0.6 ... 2.0
+
+    static var markerScale: Double {
+        let stored = UserDefaults.standard.object(forKey: markerScaleStorageKey) as? Double ?? defaultMarkerScale
+        return min(max(stored, markerScaleRange.lowerBound), markerScaleRange.upperBound)
+    }
+}
+
+/// 설정의 크기에 맞춰 키우거나 줄이는 큐 마커. 핀 끝이 가리키는 자리는 그대로 두고 풍선만 바꾼다.
+/// 마커 아래의 이름은 지도가 따로 그리므로 크기가 바뀌지 않는다.
+final class CueMarkerAnnotationView: MKMarkerAnnotationView {
+    private var settingsObserver: AnyCancellable?
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        // 설정에서 크기를 바꾸면 바로 다시 맞춘다.
+        settingsObserver = NotificationCenter.default
+            .publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.needsLayout = true }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let scale = CGFloat(CuesheetDisplay.markerScale)
+        // 좌표가 놓이는 점(핀 끝)을 중심으로 풍선을 키운다.
+        let anchor = CGPoint(x: bounds.midX - centerOffset.x, y: bounds.midY - centerOffset.y)
+        var transform = CATransform3DMakeTranslation(anchor.x, anchor.y, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -anchor.x, -anchor.y, 0)
+        layer?.sublayerTransform = transform
+    }
 }
 
 /// 큐시트 표시를 켜고 끄는 버튼. 지도 위와 고도 그래프 툴바에 하나씩 둔다. 큐시트 목록은 그대로 둔다.

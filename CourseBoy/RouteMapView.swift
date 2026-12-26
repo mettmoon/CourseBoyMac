@@ -1319,7 +1319,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
 
             guard let ca = annotation as? CuePointAnnotation else { return nil }
             let glyph = cuePointGlyph(for: ca.cue.pointType)
-            let v = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
+            let v = CueMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
             v.clusteringIdentifier = nil
             v.displayPriority = .required
             v.canShowCallout = true

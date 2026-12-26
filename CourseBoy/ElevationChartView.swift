@@ -38,6 +38,8 @@ struct ElevationChartView: View {
     var onTapDistance: ((Double) -> Void)? = nil
     /// 코스 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
     var toolState: CourseEditToolState? = nil
+    /// true면 상단 툴바에 큐시트 표시를 켜고 끄는 버튼을 둔다. 끄면 부르는 쪽이 `markers`를 비운다.
+    var showsCuesheetToggle: Bool = false
     /// true면 그래프 높이를 고정하지 않고 받은 높이에 맞춰 늘이고 줄인다(분할 뷰 아래 칸).
     /// 이때 커스텀 비율의 고도(pt/m) 값은 높이가 정하므로 고를 수 없다.
     var fillsAvailableHeight: Bool = false
@@ -368,6 +370,10 @@ struct ElevationChartView: View {
                 .help("구간 선택 해제")
             }
             Spacer(minLength: 0)
+            if showsCuesheetToggle {
+                CuesheetVisibilityButton(target: .elevation)
+                Divider().frame(height: 14)
+            }
             Button { scaleBy(1 / scaleStep) } label: {
                 Image(systemName: "minus.magnifyingglass")
             }

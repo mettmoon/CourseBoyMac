@@ -516,23 +516,71 @@ extension View {
 
 // MARK: - 큐시트 표시
 
-/// 지도와 고도 그래프에 큐시트 표시를 그릴지 정하는 앱 설정. 코스 화면이 쓴다.
+/// 지도와 고도 그래프에 큐시트 표시를 그릴지 정하는 앱 설정. 코스 화면이 쓰며, 둘을 따로 켜고 끈다.
 enum CuesheetDisplay {
-    static let showsStorageKey = "cuesheet.showsOnMap"
+    static let showsOnMapStorageKey = "cuesheet.showsOnMap"
+    static let showsOnElevationStorageKey = "cuesheet.showsOnElevation"
 }
 
-/// 큐시트 헤더의 눈 버튼. 지도와 고도 그래프의 큐시트 표시를 켜고 끈다. 목록은 그대로 둔다.
+/// 큐시트 표시를 켜고 끄는 버튼. 지도 위와 고도 그래프 툴바에 하나씩 둔다. 큐시트 목록은 그대로 둔다.
 struct CuesheetVisibilityButton: View {
-    @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
+    enum Target {
+        case map, elevation
+
+        var storageKey: String {
+            switch self {
+            case .map: CuesheetDisplay.showsOnMapStorageKey
+            case .elevation: CuesheetDisplay.showsOnElevationStorageKey
+            }
+        }
+
+        var name: String {
+            switch self {
+            case .map: "지도"
+            case .elevation: "고도 그래프"
+            }
+        }
+    }
+
+    let target: Target
+    @AppStorage private var showsCuesheet: Bool
+
+    init(target: Target) {
+        self.target = target
+        _showsCuesheet = AppStorage(wrappedValue: true, target.storageKey)
+    }
 
     var body: some View {
-        Button {
-            showsCuesheet.toggle()
-        } label: {
-            Image(systemName: showsCuesheet ? "eye" : "eye.slash")
-                .foregroundStyle(showsCuesheet ? .secondary : .tertiary)
+        let helpText = showsCuesheet ? "\(target.name)에서 큐시트 가리기" : "\(target.name)에 큐시트 보이기"
+        switch target {
+        case .map:
+            // 옆의 지도 종류 버튼과 같은 모양으로 둔다.
+            Button {
+                showsCuesheet.toggle()
+            } label: {
+                Image(systemName: showsCuesheet ? "mappin" : "mappin.slash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(showsCuesheet ? .primary : .secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(.separator, lineWidth: 0.5)
+            )
+            .help(helpText)
+            .accessibilityLabel(helpText)
+        case .elevation:
+            Button {
+                showsCuesheet.toggle()
+            } label: {
+                Image(systemName: showsCuesheet ? "mappin" : "mappin.slash")
+                    .foregroundStyle(showsCuesheet ? .secondary : .tertiary)
+            }
+            .help(helpText)
+            .accessibilityLabel(helpText)
         }
-        .buttonStyle(.borderless)
-        .help(showsCuesheet ? "지도와 고도 그래프에서 큐시트 가리기" : "지도와 고도 그래프에 큐시트 보이기")
     }
 }

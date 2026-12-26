@@ -464,6 +464,13 @@ final class CourseEditorDraft {
     /// 섹션마다의 길이(km). `sections`와 같은 순서이고 코스에서 뺀 섹션도 제 길이를 가진다.
     var sectionDistancesKm: [Double] { derived.distancesKm }
 
+    /// 한 섹션의 길이(km). 섹션이 지워지거나 합쳐진 직후에는 목록의 줄이 예전 인덱스로 한 번 더 그려질 수 있어,
+    /// 범위를 벗어난 인덱스에는 0을 돌려준다.
+    func sectionDistanceKm(at index: Int) -> Double {
+        let distances = derived.distancesKm
+        return distances.indices.contains(index) ? distances[index] : 0
+    }
+
     /// 파일 등에서 가져온 섹션들을 선택한 섹션 바로 뒤에 순서대로 넣고, 넣은 첫 섹션을 선택한다.
     func insertSections(_ newSections: [CourseSection]) {
         guard let first = newSections.first else { return }

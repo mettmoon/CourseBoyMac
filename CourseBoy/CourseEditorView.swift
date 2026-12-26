@@ -2818,6 +2818,7 @@ struct CourseEditMapView: NSViewRepresentable {
         context.coordinator.syncTool(in: map, tool: editTool, cursor: toolCursor)
         context.coordinator.refresh()
         context.coordinator.syncSectionOpacities(in: map)
+        context.coordinator.syncSectionSelection(in: map)
         context.coordinator.syncUnpaved(in: map, runs: unpavedRuns)
         context.coordinator.syncReferenceUnpaved(in: map, runs: referenceUnpavedRuns)
         context.coordinator.arrangeLayers(in: map)
@@ -2852,6 +2853,7 @@ struct CourseEditMapView: NSViewRepresentable {
         var sectionOpacities: [UUID: Double] = [:]
         /// 지도의 선에 마지막으로 입힌 불투명도.
         private var appliedSectionOpacities: [UUID: Double] = [:]
+        private var appliedSelectedSectionID: UUID?
         /// `directionPolylines`와 같은 순서의 섹션 ID.
         private var directionSectionIDs: [UUID] = []
         weak var mapView: MKMapView?
@@ -2917,7 +2919,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         func refresh() {
             guard let map = mapView else { return }
-            // 모든 섹션 형상을 담는다. 고른 섹션은 핸들에만 쓰이므로 `builtHandleSignature`에 따로 둔다.
+            // 모든 섹션 형상을 담는다. 고른 섹션은 핸들과 흰 테두리에만 쓰이므로 `builtHandleSignature`와 `appliedSelectedSectionID`에 따로 둔다.
             let routeSig = draft.sections.map { section in
                 let legs = section.legs.map { leg in
                     let first = leg.trackPoints.first
@@ -2953,15 +2955,18 @@ struct CourseEditMapView: NSViewRepresentable {
             syncRoutePointHandles(in: map)
             // 위아래 순서는 그린 뒤 `arrangeLayers`가 레이어 목록 순서대로 맞춘다.
             // 코스에 넣은 섹션은 테두리를 두른 실선, 코스에서 뺀 섹션은 테두리 없는 실선이다.
+            // 고른 섹션은 어느 쪽이든 흰 테두리를 두르므로 테두리 선은 모든 섹션에 깔아 둔다.
+            appliedSelectedSectionID = draft.selectedSectionID
             for section in draft.sections where !section.isHidden {
                 let color = SectionPalette.nsColor(section.colorHex)
-                if section.isCourse {
+                do {
                     let casingCoords = section.legs.flatMap { leg in
                         leg.trackPoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                     }
                     if casingCoords.count >= 2 {
                         let casing = RouteCasingPolyline(coordinates: casingCoords, count: casingCoords.count)
                         casing.sectionID = section.id
+                        casing.drawsWhenUnselected = section.isCourse
                         // 경사도 방식은 선 색이 여럿이라 무채색으로 두른다.
                         casing.color = section.colorMode == .grade
                             ? NSColor(white: 0.2, alpha: 1)
@@ -3054,7 +3059,7 @@ struct CourseEditMapView: NSViewRepresentable {
         // MARK: 레이어 순서
 
         /// 이미지와 섹션 선(그 섹션의 테두리·진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
-        /// 목록 앞쪽이 위에 오고, 모두 지도 파일 바로 위에 놓인다. 코스의 비포장·구간 선택 같은 표시는 그 위에 남는다.
+        /// 목록 앞쪽이 위에 오되 고른 섹션은 늘 맨 위에 오고, 모두 지도 파일 바로 위에 놓인다. 코스의 비포장·구간 선택 같은 표시는 그 위에 남는다.
         /// 이미 순서가 맞으면 아무것도 하지 않는다.
         func arrangeLayers(in map: MKMapView) {
             let level = map.overlays(in: .aboveRoads)
@@ -3075,7 +3080,10 @@ struct CourseEditMapView: NSViewRepresentable {
             }
 
             var desired: [MKOverlay] = []
-            for id in draft.layerIDs.reversed() {
+            // 고른 섹션은 목록 순서와 상관없이 맨 위에 쌓는다.
+            let selectedID = draft.selectedSectionID
+            let stackOrder = draft.layerIDs.reversed().filter { $0 != selectedID } + [selectedID]
+            for id in stackOrder {
                 if let image = images[id] { desired.append(image) }
                 if let casing = casings[id] { desired.append(casing) }
                 desired.append(contentsOf: lines[id] ?? [])
@@ -4109,7 +4117,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
             if let casing = overlay as? RouteCasingPolyline {
                 let renderer = RouteCasingRenderer(polyline: casing, routeLineWidth: routeLineWidth)
-                renderer.strokeColor = strokeColor(for: casing)
+                applyStyle(to: renderer, for: casing)
                 return renderer
             }
             if let direction = overlay as? RouteDirectionPolyline {
@@ -4145,8 +4153,29 @@ struct CourseEditMapView: NSViewRepresentable {
             return polyline.color.withAlphaComponent(polyline.color.alphaComponent * opacity)
         }
 
-        private func strokeColor(for casing: RouteCasingPolyline) -> NSColor {
-            casing.color.withAlphaComponent(casing.sectionID.flatMap { sectionOpacities[$0] } ?? 1)
+        /// 고른 섹션은 흰색으로 조금 굵게, 나머지는 섹션 색에 맞춘 어두운 색으로 두른다.
+        private func applyStyle(to renderer: RouteCasingRenderer, for casing: RouteCasingPolyline) {
+            let isSelected = casing.sectionID == draft.selectedSectionID
+            let opacity = casing.sectionID.flatMap { sectionOpacities[$0] } ?? 1
+            if isSelected {
+                renderer.strokeColor = RouteCasingPolyline.selectedColor.withAlphaComponent(opacity)
+                renderer.borderWidth = RouteCasingPolyline.selectedBorderWidth
+            } else {
+                renderer.strokeColor = casing.drawsWhenUnselected ? casing.color.withAlphaComponent(opacity) : .clear
+                renderer.borderWidth = RouteCasingPolyline.borderWidth
+            }
+        }
+
+        /// 고른 섹션이 바뀌었으면 선을 다시 얹지 않고 테두리 렌더러만 바꾼다.
+        func syncSectionSelection(in map: MKMapView) {
+            guard appliedSelectedSectionID != draft.selectedSectionID else { return }
+            appliedSelectedSectionID = draft.selectedSectionID
+            for overlay in map.overlays {
+                guard let casing = overlay as? RouteCasingPolyline,
+                      let renderer = map.renderer(for: casing) as? RouteCasingRenderer else { continue }
+                applyStyle(to: renderer, for: casing)
+                renderer.setNeedsDisplay()
+            }
         }
 
         private func directionOpacity(for polyline: RouteDirectionPolyline) -> CGFloat {
@@ -4165,7 +4194,7 @@ struct CourseEditMapView: NSViewRepresentable {
                     renderer.setNeedsDisplay()
                 } else if let casing = overlay as? RouteCasingPolyline,
                           let renderer = map.renderer(for: casing) as? RouteCasingRenderer {
-                    renderer.strokeColor = strokeColor(for: casing)
+                    applyStyle(to: renderer, for: casing)
                     renderer.setNeedsDisplay()
                 } else if let unpaved = overlay as? CourseUnpavedMultiPolyline, let id = unpaved.sectionID {
                     map.renderer(for: unpaved)?.alpha = sectionOpacities[id] ?? 1

@@ -1585,6 +1585,8 @@ private struct CourseEditorCuesheetSidebar: View {
                 Text(section.displayName(at: index))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    // 옆의 빈 칸과 너비를 반씩 나누지 않고, 이름이 남는 너비를 먼저 쓴다.
+                    .layoutPriority(1)
                     .opacity(section.isHidden ? 0.45 : 1)
                     .onTapGesture(count: 2) { beginSectionRename(index: index, section: section) }
                     .simultaneousGesture(TapGesture().onEnded { deselectIfAlreadySelected(section.id) })
@@ -1604,6 +1606,9 @@ private struct CourseEditorCuesheetSidebar: View {
             } label: {
                 Text(formatRouteDistance(draft.sectionDistanceKm(at: index)))
                     .font(.caption.monospacedDigit())
+                    .lineLimit(1)
+                    // 이름이 길어도 거리는 줄이지 않는다.
+                    .fixedSize()
                     .foregroundStyle(.secondary)
                     .strikethrough(!section.isCourse)
                     .opacity(section.isCourse ? 1 : 0.6)

@@ -3960,7 +3960,7 @@ struct CourseEditMapView: NSViewRepresentable {
             if hitsRoutePoint(pt, in: map) { return }
 
             let coord = map.convert(pt, toCoordinateFrom: map)
-            onDeselectFocus()
+            // 선택 해제는 선택 모드에서만 한다. 여기서 풀면 경로를 이을 레이어 선택까지 풀린다.
 
             let newRP = CourseRoutePoint(lat: coord.latitude, lon: coord.longitude)
             let prevCount = draft.routePoints.count

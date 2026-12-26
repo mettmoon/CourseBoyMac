@@ -17,7 +17,7 @@ final class CourseEditorDraft {
     var selectedSectionID: UUID {
         didSet { isSectionSelectionCleared = false }
     }
-    /// 레이어 목록에서 고른 섹션을 다시 눌러 선택을 푼 상태. 편집 대상은 그대로 두고 목록·지도의 선택 표시만 끈다.
+    /// 레이어 목록에서 고른 섹션을 다시 눌러 선택을 푼 상태. 목록·지도의 선택 표시를 끄고, 다시 고를 때까지 지도에서 경로를 고치지 못하게 한다.
     var isSectionSelectionCleared = false
     /// 지도에서 선택 표시(흰 테두리·맨 위)를 할 섹션. 선택을 풀었으면 없다.
     var highlightedSectionID: UUID? { isSectionSelectionCleared ? nil : selectedSectionID }
@@ -394,6 +394,9 @@ final class CourseEditorDraft {
 
     /// 선택한 섹션이 가려져 있으면 맵에서 편집할 수 없다.
     var isSelectedSectionHidden: Bool { sections[selectedSectionIndex].isHidden }
+
+    /// 지도에서 편집 대상 섹션을 고칠 수 없는 상태. 섹션을 가렸거나 선택을 풀었을 때다.
+    var isSelectedSectionEditLocked: Bool { isSelectedSectionHidden || isSectionSelectionCleared }
 
     /// 선택한 섹션이 코스에 들어 있는지. 빠진 섹션은 코스 거리를 차지하지 않는다.
     var isSelectedSectionInCourse: Bool { sections[selectedSectionIndex].isCourse }

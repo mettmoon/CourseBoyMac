@@ -3074,10 +3074,10 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        /// RoutePoint 핸들은 고른 섹션에만 표시한다. 가린 섹션은 핸들도 그리지 않는다.
+        /// RoutePoint 핸들은 고른 섹션에만 표시한다. 가렸거나 선택을 푼 섹션은 핸들도 그리지 않는다.
         /// 고른 섹션이나 그 경유지가 바뀌었을 때만 핸들을 바꿔 끼운다.
         private func syncRoutePointHandles(in map: MKMapView) {
-            let points = draft.isSelectedSectionHidden ? [] : draft.routePoints
+            let points = draft.isSelectedSectionEditLocked ? [] : draft.routePoints
             let signature = "\(draft.selectedSectionID)#" + points.map { "\($0.id):\($0.lat),\($0.lon)" }.joined(separator: "|")
             guard signature != builtHandleSignature else { return }
             builtHandleSignature = signature
@@ -3661,8 +3661,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
         /// 경로 모드: 경로에 붙지 않고 클릭한 자리에 RoutePoint를 더해 경로를 잇는다.
         private func handleRouteClick(at pt: CGPoint, in map: MKMapView) {
-            // 가린 섹션은 맵에서 편집하지 않는다.
-            guard !draft.isSelectedSectionHidden else {
+            // 가렸거나 선택을 푼 섹션은 맵에서 편집하지 않는다.
+            guard !draft.isSelectedSectionEditLocked else {
                 NSSound.beep()
                 return
             }
@@ -3737,8 +3737,8 @@ struct CourseEditMapView: NSViewRepresentable {
         private func draftAllTrackPoints() -> [TrackPoint] {
             // CourseEditorDraft.allTrackPoints 가 trackSegments 시그니처로 캐시한다.
             // 여기서 별도 계산하면 매 hover/click 마다 5k+ 포인트를 재순회하게 되므로
-            // draft 캐시를 그대로 활용한다. 가린 섹션에는 스냅하지 않는다.
-            draft.isSelectedSectionHidden ? [] : draft.allTrackPoints
+            // draft 캐시를 그대로 활용한다. 가렸거나 선택을 푼 섹션에는 스냅하지 않는다.
+            draft.isSelectedSectionEditLocked ? [] : draft.allTrackPoints
         }
 
         private func showDeleteMenu(for ann: RoutePointAnnotation, in map: MKMapView) {

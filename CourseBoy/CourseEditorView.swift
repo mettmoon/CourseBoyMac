@@ -2237,7 +2237,7 @@ private struct CuePointEditSheet: View {
 // MARK: - CourseEditorCueInspectorView
 
 /// 우측 인스펙터. 큐를 하나 고르면 그 큐의 상세 정보와 "수정"·"삭제" 버튼을,
-/// 고르지 않았으면 코스 개요(코스 전체와 선택한 섹션)를 보여 준다. 거리는 모두 코스 전체 기준이다.
+/// 고르지 않았으면 코스 개요(코스 전체와, 섹션을 골랐으면 그 섹션)를 보여 준다. 거리는 모두 코스 전체 기준이다.
 private struct CourseEditorCueInspectorView: View {
     var course: CourseRecord
     var draft: CourseEditorDraft
@@ -2384,15 +2384,18 @@ private struct CourseEditorCueInspectorView: View {
                 infoRow("고도 데이터", value: elevation.hasData ? "있음" : "없음")
             }
 
-            section(title: "선택한 섹션", icon: "square.stack.3d.up") {
-                infoRow("이름", value: activeSection.displayName(at: activeIndex)
-                    + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
-                infoRow("거리", value: formatRouteDistance(activeKm))
-                infoRow("획득고도", value: formatEle(draft.elevationGainM(forSectionAt: activeIndex)), valueColor: .red)
-                infoRow("누적 하강", value: formatEle(draft.elevationLossM(forSectionAt: activeIndex)), valueColor: .blue)
-                infoRow("경유지", value: formatCount(activeSection.routePoints.count))
-                infoRow("트랙 구간", value: formatCount(activeSection.legs.count))
-                infoRow("큐", value: formatCount(activeSection.cuePoints.count))
+            // 섹션 선택을 풀었으면 보여 줄 섹션이 없다.
+            if !draft.isSectionSelectionCleared {
+                section(title: "선택한 섹션", icon: "square.stack.3d.up") {
+                    infoRow("이름", value: activeSection.displayName(at: activeIndex)
+                        + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
+                    infoRow("거리", value: formatRouteDistance(activeKm))
+                    infoRow("획득고도", value: formatEle(draft.elevationGainM(forSectionAt: activeIndex)), valueColor: .red)
+                    infoRow("누적 하강", value: formatEle(draft.elevationLossM(forSectionAt: activeIndex)), valueColor: .blue)
+                    infoRow("경유지", value: formatCount(activeSection.routePoints.count))
+                    infoRow("트랙 구간", value: formatCount(activeSection.legs.count))
+                    infoRow("큐", value: formatCount(activeSection.cuePoints.count))
+                }
             }
 
             section(title: "큐시트 요약", icon: "list.bullet.rectangle") {

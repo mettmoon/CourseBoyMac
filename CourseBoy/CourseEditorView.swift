@@ -568,6 +568,9 @@ struct CourseEditorView: View {
                                 selectedCueIDs.removeAll()
                                 rangeSelection = nil
                                 pinnedDistanceKm = nil
+                                // 레이어 선택도 풀어 목록과 지도의 선택 표시를 끈다.
+                                selectedLayerIDs = []
+                                draft.isSectionSelectionCleared = true
                             },
                             onSearchInVisibleRect: { rect in
                                 performSearch(in: rect)
@@ -3926,7 +3929,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 return
             }
 
-            // 빈 영역 → 큐·구간·고정 지점 선택 해제
+            // 빈 영역 → 큐·구간·고정 지점·레이어 선택 해제
             onDeselectFocus()
         }
 

@@ -13,7 +13,14 @@ final class CourseEditorDraft {
             cueLocationCache = nil
         }
     }
-    var selectedSectionID: UUID
+    /// 편집 대상 섹션. 값을 넣으면(같은 섹션이어도) 선택 해제 상태가 풀린다.
+    var selectedSectionID: UUID {
+        didSet { isSectionSelectionCleared = false }
+    }
+    /// 레이어 목록에서 고른 섹션을 다시 눌러 선택을 푼 상태. 편집 대상은 그대로 두고 목록·지도의 선택 표시만 끈다.
+    var isSectionSelectionCleared = false
+    /// 지도에서 선택 표시(흰 테두리·맨 위)를 할 섹션. 선택을 풀었으면 없다.
+    var highlightedSectionID: UUID? { isSectionSelectionCleared ? nil : selectedSectionID }
     var title: String
 
     /// 지도에 깔아 보는 이미지들. 레이어 순서는 `layerIDs`가 정한다.

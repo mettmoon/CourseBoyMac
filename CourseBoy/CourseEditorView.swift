@@ -1279,6 +1279,8 @@ private struct CourseEditorCuesheetSidebar: View {
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
     @State private var selectedLayerIDs: Set<UUID> = []
+    /// 목록 선택을 마지막으로 바꾼 클릭. 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
+    @State private var lastSelectionClick: (eventNumber: Int?, time: Date)?
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
     @FocusState private var isRenameFieldFocused: Bool
@@ -1387,6 +1389,11 @@ private struct CourseEditorCuesheetSidebar: View {
             set: { newValue in
                 let added = newValue.subtracting(selectedLayerIDs)
                 selectedLayerIDs = newValue
+                let event = NSApp.currentEvent
+                let isMouse = event.map { [.leftMouseDown, .leftMouseUp, .leftMouseDragged].contains($0.type) } ?? false
+                lastSelectionClick = (isMouse ? event?.eventNumber : nil, Date())
+                // ⌘클릭이나 빈 곳 클릭으로 모두 풀면 지도의 선택 표시도 끈다.
+                if newValue.isEmpty { draft.isSectionSelectionCleared = true }
                 let target = draft.sections.first { added.contains($0.id) }
                     ?? (newValue.contains(draft.selectedSectionID) ? nil : draft.sections.first { newValue.contains($0.id) })
                 if let target { draft.selectSection(target.id) }
@@ -1496,6 +1503,11 @@ private struct CourseEditorCuesheetSidebar: View {
         .onChange(of: draft.selectedSectionID) { _, id in
             if !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
         }
+        // 선택을 푼 섹션을 지도 등에서 다시 고르면 목록에도 다시 표시한다.
+        .onChange(of: draft.isSectionSelectionCleared) { _, cleared in
+            let id = draft.selectedSectionID
+            if !cleared, !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
+        }
     }
 
     private static let sectionRowHeight: CGFloat = 28
@@ -1575,10 +1587,15 @@ private struct CourseEditorCuesheetSidebar: View {
                     .truncationMode(.tail)
                     .opacity(section.isHidden ? 0.45 : 1)
                     .onTapGesture(count: 2) { beginSectionRename(index: index, section: section) }
+                    .simultaneousGesture(TapGesture().onEnded { deselectIfAlreadySelected(section.id) })
                     .help("더블클릭해서 이름 변경")
             }
 
-            Spacer(minLength: 4)
+            // 이름 옆 빈 곳. 고른 섹션을 다시 누르면 선택을 푼다.
+            Color.clear
+                .frame(minWidth: 4, maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { deselectIfAlreadySelected(section.id) })
 
             // 거리 칸을 누르면 이 섹션 전체를 구간으로 선택한다(행 클릭은 섹션 고르기).
             Button {
@@ -1597,6 +1614,17 @@ private struct CourseEditorCuesheetSidebar: View {
             .help(section.isCourse ? "이 섹션을 구간으로 선택" : "")
         }
         .frame(height: Self.sectionRowHeight)
+    }
+
+    /// 이미 혼자 골라져 있던 섹션을 다시 누르면 선택을 푼다. 방금 그 클릭으로 고른 것이면 그대로 둔다.
+    private func deselectIfAlreadySelected(_ id: UUID) {
+        guard selectedLayerIDs == [id] else { return }
+        if let last = lastSelectionClick {
+            if let number = last.eventNumber, number == NSApp.currentEvent?.eventNumber { return }
+            if Date().timeIntervalSince(last.time) < 0.3 { return }
+        }
+        selectedLayerIDs = []
+        draft.isSectionSelectionCleared = true
     }
 
     /// 한 줄이면 그 줄의 메뉴, 여러 줄이면 합치기·삭제.
@@ -1677,6 +1705,8 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 고른 레이어를 지운다. 고른 것이 없으면 편집 중인 섹션을 지운다.
     private func deleteSelectedLayers() {
         let ids = currentLayerSelection
+        // 선택을 풀어 둔 상태에서는 지울 대상이 없다.
+        if ids.isEmpty, draft.isSectionSelectionCleared { return }
         deleteLayers(ids.isEmpty ? [draft.selectedSectionID] : ids)
     }
 
@@ -2958,7 +2988,7 @@ struct CourseEditMapView: NSViewRepresentable {
             // 위아래 순서는 그린 뒤 `arrangeLayers`가 레이어 목록 순서대로 맞춘다.
             // 코스에 넣은 섹션은 테두리를 두른 실선, 코스에서 뺀 섹션은 테두리 없는 실선이다.
             // 고른 섹션은 어느 쪽이든 흰 테두리를 두르므로 테두리 선은 모든 섹션에 깔아 둔다.
-            appliedSelectedSectionID = draft.selectedSectionID
+            appliedSelectedSectionID = draft.highlightedSectionID
             for section in draft.sections where !section.isHidden {
                 let color = SectionPalette.nsColor(section.colorHex)
                 do {
@@ -3083,8 +3113,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
             var desired: [MKOverlay] = []
             // 고른 섹션은 목록 순서와 상관없이 맨 위에 쌓는다.
-            let selectedID = draft.selectedSectionID
-            let stackOrder = draft.layerIDs.reversed().filter { $0 != selectedID } + [selectedID]
+            let selectedID = draft.highlightedSectionID
+            let stackOrder = draft.layerIDs.reversed().filter { $0 != selectedID } + (selectedID.map { [$0] } ?? [])
             for id in stackOrder {
                 if let image = images[id] { desired.append(image) }
                 if let casing = casings[id] { desired.append(casing) }
@@ -4157,7 +4187,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         /// 고른 섹션은 흰색으로 조금 굵게, 나머지는 섹션 색에 맞춘 어두운 색으로 두른다.
         private func applyStyle(to renderer: RouteCasingRenderer, for casing: RouteCasingPolyline) {
-            let isSelected = casing.sectionID == draft.selectedSectionID
+            let isSelected = casing.sectionID != nil && casing.sectionID == draft.highlightedSectionID
             let opacity = casing.sectionID.flatMap { sectionOpacities[$0] } ?? 1
             if isSelected {
                 renderer.strokeColor = RouteCasingPolyline.selectedColor.withAlphaComponent(opacity)
@@ -4170,8 +4200,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
         /// 고른 섹션이 바뀌었으면 선을 다시 얹지 않고 테두리 렌더러만 바꾼다.
         func syncSectionSelection(in map: MKMapView) {
-            guard appliedSelectedSectionID != draft.selectedSectionID else { return }
-            appliedSelectedSectionID = draft.selectedSectionID
+            guard appliedSelectedSectionID != draft.highlightedSectionID else { return }
+            appliedSelectedSectionID = draft.highlightedSectionID
             for overlay in map.overlays {
                 guard let casing = overlay as? RouteCasingPolyline,
                       let renderer = map.renderer(for: casing) as? RouteCasingRenderer else { continue }

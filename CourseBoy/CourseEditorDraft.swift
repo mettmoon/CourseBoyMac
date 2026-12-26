@@ -604,12 +604,13 @@ final class CourseEditorDraft {
     /// 고른 섹션들을 목록 순서대로 이어 하나로 만든다. 사이에 다른 레이어가 있어도 잇는다.
     /// 결과는 맨 위 섹션 자리에 놓이고 이름·색·투명도도 그 섹션 것을 쓴다.
     /// 하나라도 코스에 들어 있었으면 결과도 코스에 넣는다(가림도 풀린다). 경로가 빈 섹션은 건너뛴다.
-    func mergeSections(ids: Set<UUID>) {
+    /// 섹션 사이는 직선으로 잇되, `routedBridges`에 그 사이의 경로가 있으면 그 경로로 잇는다.
+    func mergeSections(ids: Set<UUID>, routedBridges: [CourseMergeBridge] = []) {
         guard canMergeSections(ids: ids) else { return }
         let picked = sections.filter { ids.contains($0.id) }
         guard var merged = picked.first else { return }
         for next in picked.dropFirst() {
-            merged = Self.joined(merged, next)
+            merged = Self.joined(merged, next, routedBridges: routedBridges)
         }
         if picked.contains(where: \.isCourse) { merged.isCourse = true }
 
@@ -621,6 +622,17 @@ final class CourseEditorDraft {
         }
         selectedSectionID = merged.id
         registerUndo(before: old, actionName: "섹션 합치기")
+    }
+
+    /// 고른 섹션을 합칠 때 이어야 하는 틈들(앞 섹션의 끝 → 다음 섹션의 처음)을 목록 순서대로 돌려준다.
+    /// 경로를 찾아 이을 때 이 틈마다 경로를 구해 `mergeSections`에 넘긴다.
+    func mergeGaps(ids: Set<UUID>) -> [(from: CourseRoutePoint, to: CourseRoutePoint)] {
+        guard canMergeSections(ids: ids) else { return [] }
+        let picked = sections.filter { ids.contains($0.id) && !$0.routePoints.isEmpty }
+        return zip(picked, picked.dropFirst()).compactMap { left, right in
+            guard let from = left.routePoints.last, let to = right.routePoints.first else { return nil }
+            return (from, to)
+        }
     }
 
     /// 고른 섹션과 이미지를 한꺼번에 지운다. 섹션이 모두 없어지면 빈 섹션 하나를 남긴다.
@@ -652,8 +664,13 @@ final class CourseEditorDraft {
     }
 
     /// 두 섹션을 이어 하나로 만든다. 왼쪽 끝과 오른쪽 처음을 직선 구간으로 잇고, 오른쪽 큐의 거리를 그만큼 민다.
+    /// 그 두 점 사이의 경로가 `routedBridges`에 있으면 직선 대신 그 경로로 잇는다.
     /// 경로가 빈 쪽은 그대로 건너뛴다. 이름·색 같은 속성은 왼쪽 것을 쓴다.
-    private static func joined(_ left: CourseSection, _ right: CourseSection) -> CourseSection {
+    private static func joined(
+        _ left: CourseSection,
+        _ right: CourseSection,
+        routedBridges: [CourseMergeBridge] = []
+    ) -> CourseSection {
         var left = left
         if left.routePoints.isEmpty {
             left.routePoints = right.routePoints
@@ -663,8 +680,10 @@ final class CourseEditorDraft {
             let leftDistanceMeters = left.distanceKm * 1000
             let from = left.routePoints[left.routePoints.count - 1]
             let to = right.routePoints[0]
-            let bridgeDistanceKm = Geo.haversineKm(from.lat, from.lon, to.lat, to.lon)
-            let bridge = CourseLeg(
+            let routed = routedBridges.first { $0.from == from && $0.to == to && $0.trackPoints.count >= 2 }
+            let bridgeDistanceKm = routed.map { distanceKm(of: $0.trackPoints) }
+                ?? Geo.haversineKm(from.lat, from.lon, to.lat, to.lon)
+            let bridge = routed.map { CourseLeg(kind: .routed, trackPoints: $0.trackPoints) } ?? CourseLeg(
                 kind: .straight,
                 trackPoints: [
                     TrackPointCodable(

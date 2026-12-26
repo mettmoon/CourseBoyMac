@@ -151,7 +151,7 @@ struct TrackPointCodable: Codable, Sendable, Equatable {
 // MARK: - CourseSection
 
 /// 두 RoutePoint 사이를 잇는 실제 경로 형상.
-/// `straight`는 섹션 합치기에서만 생성하며 OSRM 재계산 대상이 아니다.
+/// `straight`는 섹션 합치기에서 경로를 찾지 않고 이을 때만 생성하며 OSRM 재계산 대상이 아니다.
 struct CourseLeg: Codable, Identifiable, Sendable, Equatable {
     enum Kind: String, Codable, Sendable {
         case routed
@@ -163,8 +163,15 @@ struct CourseLeg: Codable, Identifiable, Sendable, Equatable {
     var trackPoints: [TrackPointCodable]
 }
 
+/// 섹션을 합칠 때 두 섹션 사이(`from` → `to`)를 직선 대신 잇는, 라우팅 엔진이 찾은 경로.
+struct CourseMergeBridge: Sendable, Equatable {
+    var from: CourseRoutePoint
+    var to: CourseRoutePoint
+    var trackPoints: [TrackPointCodable]
+}
+
 /// 독립적으로 편집할 수 있는 코스의 경로 단위.
-/// 섹션 사이에는 암묵적인 연결이 없으며, 합치기할 때만 straight leg가 생긴다.
+/// 섹션 사이에는 암묵적인 연결이 없으며, 합치기할 때만 그 사이를 잇는 leg(직선 또는 찾은 경로)가 생긴다.
 struct CourseSection: Codable, Identifiable, Sendable, Equatable {
     var id: UUID = UUID()
     var routePoints: [CourseRoutePoint] = []

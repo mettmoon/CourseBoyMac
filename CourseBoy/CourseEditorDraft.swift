@@ -286,6 +286,39 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "RoutePoint 삭제")
     }
 
+    /// 선택한 섹션의 경로 위(섹션 시작 기준 거리)에 RoutePoint를 끼워 넣는다.
+    /// 그 자리의 leg를 둘로 나눌 뿐 경로 형상은 바꾸지 않는다. 섹션 끝이거나 이미 RoutePoint가 있는 자리면 false.
+    @discardableResult
+    func insertRoutePoint(atDistanceKm distanceKm: Double) -> Bool {
+        let index = selectedSectionIndex
+        let section = sections[index]
+        let epsilon = 0.000_001
+        guard section.routePoints.count >= 2, section.legs.count == section.routePoints.count - 1 else { return false }
+
+        var legStartKm = 0.0
+        for legIndex in section.legs.indices {
+            let leg = section.legs[legIndex]
+            let legEndKm = legStartKm + Self.distanceKm(of: leg.trackPoints)
+            if distanceKm > legStartKm + epsilon, distanceKm < legEndKm - epsilon,
+               let parts = Self.split(leg: leg, atDistanceKm: distanceKm - legStartKm) {
+                let old = takeSnapshot()
+                sections[index].routePoints.insert(
+                    CourseRoutePoint(lat: parts.point.lat, lon: parts.point.lon),
+                    at: legIndex + 1
+                )
+                sections[index].legs.replaceSubrange(legIndex ... legIndex, with: [parts.left, parts.right])
+                // 형상과 고도는 그대로다. 고도를 기다리던 leg였으면 나뉜 두 leg가 이어서 기다린다.
+                if legIDsAwaitingElevation.remove(leg.id) != nil {
+                    legIDsAwaitingElevation.formUnion([parts.left.id, parts.right.id])
+                }
+                registerUndo(before: old, actionName: "RoutePoint 추가")
+                return true
+            }
+            legStartKm = legEndKm
+        }
+        return false
+    }
+
     func moveRoutePoint(at idx: Int, to newRP: CourseRoutePoint, updatedSegments: [[TrackPointCodable]]) {
         let old = takeSnapshot()
         sections[selectedSectionIndex].routePoints[idx] = newRP

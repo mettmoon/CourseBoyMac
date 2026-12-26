@@ -48,7 +48,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: "경로를 클릭해 섹션을 고르고 지점을 고정한다"
         case .blade: "지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
         case .zoom: "클릭·오른쪽 드래그로 확대, option을 누르면 축소"
-        case .route: "지도를 클릭한 자리까지 경로를 잇는다"
+        case .route: "지도를 클릭한 자리까지 경로를 잇는다\n경유지: 끌어서 이동, 우클릭으로 추가·삭제"
         }
         return "\(title) (\(shortcut))\n\(detail)\n스페이스+드래그: 화면 이동"
     }
@@ -63,8 +63,8 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         }
     }
 
-    /// RoutePoint 핸들을 끌어 옮길 수 있는지.
-    var allowsRoutePointDrag: Bool { self == .selection || self == .route }
+    /// RoutePoint 핸들을 끌어 옮길 수 있는지. 경로 도구에서만 옮긴다.
+    var allowsRoutePointDrag: Bool { self == .route }
 }
 
 /// 편집 도구와 도구에 영향을 주는 키(option·스페이스) 상태. 지도와 고도 그래프가 함께 읽는다.

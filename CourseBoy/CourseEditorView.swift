@@ -3099,7 +3099,7 @@ struct CourseEditMapView: NSViewRepresentable {
         func leavesImageDragToMap(at point: CGPoint) -> Bool {
             guard let map = mapView else { return false }
             if toolState.isSpaceDown || toolState.tool == .zoom { return true }
-            return hitsRoutePoint(point, in: map)
+            return toolState.tool.allowsRoutePointDrag && hitsRoutePoint(point, in: map)
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
@@ -3579,7 +3579,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        /// RoutePoint 핸들 위 클릭인지. 핸들은 MKMapView가 드래그로 처리하므로 클릭을 무시한다.
+        /// RoutePoint 핸들 위 클릭인지. 경로 도구에서는 핸들을 MKMapView가 드래그로 처리하므로 클릭을 무시한다.
         private func hitsRoutePoint(_ pt: CGPoint, in map: MKMapView) -> Bool {
             let hitRadius: CGFloat = 20
             return map.annotations.compactMap({ $0 as? RoutePointAnnotation }).contains { ann in
@@ -3592,8 +3592,6 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 빈 곳을 클릭하면 큐 선택만 푼다(경로를 만들지 않는다).
         private func handleSelectionClick(at pt: CGPoint, in map: MKMapView) {
             let hitRadius: CGFloat = 20
-
-            if hitsRoutePoint(pt, in: map) { return }
 
             // CuePoint annotation 위 클릭 → 선택만 (RoutePoint 추가 안 함)
             for ann in map.annotations.compactMap({ $0 as? CuePointAnnotation }) {
@@ -3670,13 +3668,15 @@ struct CourseEditMapView: NSViewRepresentable {
             let pt = gesture.location(in: map)
             let coord = map.convert(pt, toCoordinateFrom: map)
 
-            // RoutePoint 위 우클릭 → 삭제 메뉴
+            // 경로 도구에서 RoutePoint 위 우클릭 → 삭제 메뉴. 다른 도구에서는 일반 메뉴를 띄운다.
             let hitRadius: CGFloat = 20
-            for ann in map.annotations.compactMap({ $0 as? RoutePointAnnotation }) {
-                let annPt = map.convert(ann.coordinate, toPointTo: map)
-                if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius {
-                    showDeleteMenu(for: ann, in: map)
-                    return
+            if toolState.tool == .route {
+                for ann in map.annotations.compactMap({ $0 as? RoutePointAnnotation }) {
+                    let annPt = map.convert(ann.coordinate, toPointTo: map)
+                    if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius {
+                        showDeleteMenu(for: ann, in: map)
+                        return
+                    }
                 }
             }
 
@@ -3718,6 +3718,17 @@ struct CourseEditMapView: NSViewRepresentable {
 
             // 경로 위일 때만 큐시트 추가
             if let snap = onRoute {
+                // 경유지 추가는 경로 도구에서만 한다.
+                if toolState.tool == .route {
+                    let insertItem = NSMenuItem(title: "여기에 RoutePoint 추가",
+                                                action: #selector(insertRoutePointFromMenu(_:)), keyEquivalent: "")
+                    insertItem.target = self
+                    insertItem.representedObject = CueMenuInfo(
+                        snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm
+                    )
+                    menu.addItem(insertItem)
+                }
+
                 let splitItem = NSMenuItem(title: "여기서 섹션 분할",
                                            action: #selector(splitSectionFromMenu(_:)), keyEquivalent: "")
                 splitItem.target = self
@@ -3838,6 +3849,16 @@ struct CourseEditMapView: NSViewRepresentable {
         @objc private func splitSectionFromMenu(_ sender: NSMenuItem) {
             guard let info = sender.representedObject as? CueMenuInfo,
                   draft.splitSelectedSection(atDistanceKm: info.cumKm) else {
+                NSSound.beep()
+                return
+            }
+            builtRouteSignature = ""
+            refresh()
+        }
+
+        @objc private func insertRoutePointFromMenu(_ sender: NSMenuItem) {
+            guard let info = sender.representedObject as? CueMenuInfo,
+                  draft.insertRoutePoint(atDistanceKm: info.cumKm) else {
                 NSSound.beep()
                 return
             }

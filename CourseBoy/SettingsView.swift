@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 시스템 메뉴 ‘설정…’ (cmd+,) 화면. Strava 로그인/쿠키, 지도 파일.
+/// 시스템 메뉴 ‘설정…’ (cmd+,) 화면. Strava 로그인/쿠키, 지도 표시, 지도 파일.
 struct SettingsView: View {
     var body: some View {
         TabView {
@@ -8,11 +8,52 @@ struct SettingsView: View {
                 StravaSettingsView()
                     .frame(width: 480, height: 360)
             }
+            Tab("지도 표시", systemImage: "mappin.and.ellipse") {
+                MapDisplaySettingsView()
+                    .frame(width: 480, height: 220)
+            }
             Tab("지도 파일", systemImage: "map") {
                 MapFileSettingsView()
                     .frame(width: 520, height: 440)
             }
         }
+    }
+}
+
+private struct MapDisplaySettingsView: View {
+    @AppStorage(DistanceMarkerStyle.scaleStorageKey) private var markerScale = DistanceMarkerStyle.defaultScale
+
+    var body: some View {
+        Form {
+            Section {
+                Slider(value: $markerScale, in: DistanceMarkerStyle.scaleRange, step: 0.1) {
+                    Text("크기")
+                } minimumValueLabel: {
+                    Image(systemName: "textformat.size.smaller")
+                } maximumValueLabel: {
+                    Image(systemName: "textformat.size.larger")
+                }
+                HStack {
+                    Text("미리보기")
+                    Spacer()
+                    Image(nsImage: makeDistanceMarkerImage(text: formatDistanceTick(12.5), scale: markerScale))
+                    Text("\(Int((markerScale * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                    Button("기본값") { markerScale = DistanceMarkerStyle.defaultScale }
+                        .disabled(markerScale == DistanceMarkerStyle.defaultScale)
+                }
+                .frame(height: 40)
+            } header: {
+                Text("거리 마커")
+            } footer: {
+                Text("코스를 따라 놓이는 거리 표시의 크기입니다. 글자도 함께 커지고 작아집니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

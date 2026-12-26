@@ -47,7 +47,8 @@ final class EndpointAnnotation: MKPointAnnotation {
 
 private let startEndpointImage = makeEndpointBadgeImage(text: "S")
 private let endEndpointImage = makeEndpointBadgeImage(text: "F")
-private let startEndEndpointImage = makeEndpointBadgeImage(text: "S/F")
+/// 시작·종료가 겹친 곳은 글자 없이 체크 무늬만 보인다.
+private let startEndEndpointImage = makeEndpointBadgeImage(text: nil)
 
 /// 시작점·종료점, 또는 둘이 겹쳐 묶인 annotation의 핀. 그 밖의 annotation이면 nil.
 /// - Parameter clickThrough: 클릭을 가로채지 않게 해, 밑의 경유지·큐·경로를 그대로 누를 수 있게 한다.

@@ -65,15 +65,17 @@ func makeHoverDotImage() -> NSImage {
     return image
 }
 
-/// 시작(S)·종료(F)·둘이 겹친 곳(S/F)에 쓰는, 레이싱 체크 패턴 배경의 핀. 아래 꼭짓점이 좌표를 가리킨다.
-func makeEndpointBadgeImage(text: String) -> NSImage {
-    let cell: CGFloat = 5
-    let rows = 5
-    let pointerHeight: CGFloat = 7
-    let font = NSFont.systemFont(ofSize: 14, weight: .black)
-    let textSize = (text as NSString).size(withAttributes: [.font: font])
+/// 시작(S)·종료(F)·둘이 겹친 곳에 쓰는, 레이싱 체크 패턴 배경의 핀. 아래 꼭짓점이 좌표를 가리킨다.
+/// - Parameter text: 무늬 위에 얹을 글자. nil이면 글자 없이 체크 무늬만 그린다(시작·종료가 겹친 곳).
+func makeEndpointBadgeImage(text: String?) -> NSImage {
+    let cell: CGFloat = 4
+    let rows = 4
+    let pointerHeight: CGFloat = 5
+    let pointerHalfWidth: CGFloat = 4
+    let font = NSFont.systemFont(ofSize: 10, weight: .black)
+    let textSize = text.map { ($0 as NSString).size(withAttributes: [.font: font]) } ?? .zero
     // 체크 칸이 잘리지 않게 몸통 크기를 칸의 배수로 맞춘다.
-    let bodyWidth = max(CGFloat(rows), ceil((textSize.width + 12) / cell)) * cell
+    let bodyWidth = max(CGFloat(rows), ceil((textSize.width + 8) / cell)) * cell
     let bodyHeight = cell * CGFloat(rows)
     let size = NSSize(width: bodyWidth + 4, height: bodyHeight + pointerHeight + 3)
 
@@ -82,13 +84,13 @@ func makeEndpointBadgeImage(text: String) -> NSImage {
 
         let pointer = NSBezierPath()
         pointer.move(to: NSPoint(x: body.midX, y: 0))
-        pointer.line(to: NSPoint(x: body.midX - 6, y: body.minY))
-        pointer.line(to: NSPoint(x: body.midX + 6, y: body.minY))
+        pointer.line(to: NSPoint(x: body.midX - pointerHalfWidth, y: body.minY))
+        pointer.line(to: NSPoint(x: body.midX + pointerHalfWidth, y: body.minY))
         pointer.close()
         NSColor.black.setFill()
         pointer.fill()
 
-        let outline = NSBezierPath(roundedRect: body, xRadius: 5, yRadius: 5)
+        let outline = NSBezierPath(roundedRect: body, xRadius: 4, yRadius: 4)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         NSColor.white.setFill()
@@ -102,9 +104,10 @@ func makeEndpointBadgeImage(text: String) -> NSImage {
         }
         NSGraphicsContext.restoreGraphicsState()
         NSColor.black.setStroke()
-        outline.lineWidth = 2
+        outline.lineWidth = 1.5
         outline.stroke()
 
+        guard let text else { return true }
         // 흑백 칸 위에서도 읽히도록 흰 테두리를 먼저 두르고 그 위에 빨간 글자를 얹는다.
         let origin = NSPoint(x: body.midX - textSize.width / 2, y: body.midY - textSize.height / 2)
         let halo: [NSAttributedString.Key: Any] = [

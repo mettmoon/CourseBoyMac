@@ -3977,7 +3977,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
             if let v = distanceMarkerAnnotationView(for: annotation, in: mapView) { return v }
             if let cp = annotation as? CuePointAnnotation {
-                let v = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
+                let v = CueMarkerAnnotationView(annotation: annotation, reuseIdentifier: "cuePoint")
                 let glyph = cuePointGlyph(for: cp.cue.pointType)
                 v.markerTintColor = glyph.color
                 if let text = glyph.text {

@@ -10,7 +10,7 @@ struct SettingsView: View {
             }
             Tab("지도 표시", systemImage: "mappin.and.ellipse") {
                 MapDisplaySettingsView()
-                    .frame(width: 480, height: 220)
+                    .frame(width: 480, height: 400)
             }
             Tab("지도 파일", systemImage: "map") {
                 MapFileSettingsView()
@@ -22,6 +22,7 @@ struct SettingsView: View {
 
 private struct MapDisplaySettingsView: View {
     @AppStorage(DistanceMarkerStyle.scaleStorageKey) private var markerScale = DistanceMarkerStyle.defaultScale
+    @AppStorage(CuesheetDisplay.markerScaleStorageKey) private var cueMarkerScale = CuesheetDisplay.defaultMarkerScale
 
     var body: some View {
         Form {
@@ -49,6 +50,32 @@ private struct MapDisplaySettingsView: View {
                 Text("거리 마커")
             } footer: {
                 Text("코스를 따라 놓이는 거리 표시의 크기입니다. 글자도 함께 커지고 작아집니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Slider(value: $cueMarkerScale, in: CuesheetDisplay.markerScaleRange, step: 0.1) {
+                    Text("크기")
+                } minimumValueLabel: {
+                    Image(systemName: "textformat.size.smaller")
+                } maximumValueLabel: {
+                    Image(systemName: "textformat.size.larger")
+                }
+                HStack {
+                    Text("현재 크기")
+                    Spacer()
+                    Text("\(Int((cueMarkerScale * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                    Button("기본값") { cueMarkerScale = CuesheetDisplay.defaultMarkerScale }
+                        .disabled(cueMarkerScale == CuesheetDisplay.defaultMarkerScale)
+                }
+            } header: {
+                Text("큐시트 마커")
+            } footer: {
+                Text("지도 위 큐 마커의 크기입니다. 마커 아래의 이름은 크기가 바뀌지 않습니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

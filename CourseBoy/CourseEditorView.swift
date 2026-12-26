@@ -2832,6 +2832,8 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 코스의 시작점(S)·종료점(F) 핀.
         private var endpointAnnotations: [EndpointAnnotation] = []
         private var lastFocusedCueID: UUID?
+        /// 카메라를 맞춰 준 큐. 어노테이션을 다시 만들어도 지우지 않아, 같은 큐로 카메라를 또 옮기지 않는다.
+        private var centeredCueID: UUID?
         private var rangePolyline: RangeSelectionPolyline?
         private var rangeEndpointAnnotations: [RangeEndpointAnnotation] = []
         private var lastRangeSignature: String = ""
@@ -3132,20 +3134,26 @@ struct CourseEditMapView: NSViewRepresentable {
                     map.deselectAnnotation(selected, animated: false)
                 }
                 lastFocusedCueID = nil
+                centeredCueID = nil
                 return
             }
             let alreadySelected = (map.selectedAnnotations.first as? CuePointAnnotation)?.cue.id == id
             if lastFocusedCueID == id, alreadySelected { return }
             lastFocusedCueID = id
 
-            // 화면 밖이거나 가장자리면 중심을 이동 (10% 인셋)
-            let mapPoint = MKMapPoint(annotation.coordinate)
-            let rect = map.visibleMapRect
-            let inset = rect.insetBy(dx: rect.size.width * 0.1, dy: rect.size.height * 0.1)
-            if !inset.contains(mapPoint) {
-                map.setCenter(annotation.coordinate, animated: true)
+            // 어노테이션을 다시 만든 뒤 같은 큐의 선택 표시만 되살릴 때는 카메라를 옮기지 않는다.
+            let isNewFocus = centeredCueID != id
+            centeredCueID = id
+            if isNewFocus {
+                // 화면 밖이거나 가장자리면 중심을 이동 (10% 인셋)
+                let mapPoint = MKMapPoint(annotation.coordinate)
+                let rect = map.visibleMapRect
+                let inset = rect.insetBy(dx: rect.size.width * 0.1, dy: rect.size.height * 0.1)
+                if !inset.contains(mapPoint) {
+                    map.setCenter(annotation.coordinate, animated: true)
+                }
             }
-            map.selectAnnotation(annotation, animated: true)
+            map.selectAnnotation(annotation, animated: isNewFocus)
         }
 
         // MARK: 드래그 구간 동기화
@@ -4009,6 +4017,7 @@ struct CourseEditMapView: NSViewRepresentable {
             // 동일 cue를 syncFocusedCue가 다시 select하는 경우 콜백 발생을 피한다.
             if lastFocusedCueID == cue.cue.id { return }
             lastFocusedCueID = cue.cue.id
+            centeredCueID = cue.cue.id
             onSelectCue(cue.cue.id)
         }
 

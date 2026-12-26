@@ -107,7 +107,8 @@ struct CourseEditorView: View {
     @AppStorage(RouteEngineStorageKey.brouterProfile) private var brouterProfileRaw: String = BRouterProfile.defaultProfile.rawValue
     @AppStorage(RouteEngineStorageKey.offlineProfile) private var offlineProfileRaw: String = MapRouteProfile.defaultProfile.rawValue
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
-    @AppStorage(CuesheetDisplay.showsStorageKey) private var showsCuesheet = true
+    @AppStorage(CuesheetDisplay.showsOnMapStorageKey) private var showsCuesheetOnMap = true
+    @AppStorage(CuesheetDisplay.showsOnElevationStorageKey) private var showsCuesheetOnElevation = true
     /// 설정에서 고른 지도 파일로 구한 코스 전체의 노면. 노면 소스가 없으면 nil.
     @State private var surfaceStatus: CourseSurfaceStatus?
     /// 코스에서 뺀 섹션의 비포장 구간. 노면 표시를 켰을 때만 구한다.
@@ -508,7 +509,7 @@ struct CourseEditorView: View {
                             ),
                             unpavedRuns: showsSurface ? surfaceStatus?.analysis?.unpavedRuns : nil,
                             referenceUnpavedRuns: visibleReferenceUnpavedRuns,
-                            showsCues: showsCuesheet,
+                            showsCues: showsCuesheetOnMap,
                             imageLayers: draft.imageLayers,
                             selectedImageLayerID: selectedImageLayerID,
                             onImageLayerChange: { commitImageLayerFromMap($0) },
@@ -534,9 +535,10 @@ struct CourseEditorView: View {
                                 splitSectionFromElevation(distanceKm: courseKm)
                             }
                         )
-                        // 지도 도구(장소 검색·지도 종류)는 지도 우상단에 모아 둔다.
+                        // 지도 도구(장소 검색·큐시트 표시·지도 종류)는 지도 우상단에 모아 둔다.
                         HStack(spacing: 6) {
                             placeSearchField
+                            CuesheetVisibilityButton(target: .map)
                             MapStylePicker(selection: mapStyle)
                         }
                         .padding(8)
@@ -647,6 +649,7 @@ struct CourseEditorView: View {
                     selectSection(atCourseDistanceKm: km)
                 },
                 toolState: toolState,
+                showsCuesheetToggle: true,
                 fillsAvailableHeight: true
             )
         }
@@ -942,7 +945,7 @@ struct CourseEditorView: View {
     }
 
     private func elevationMarkers() -> [ElevationMarker] {
-        guard showsCuesheet else { return [] }
+        guard showsCuesheetOnElevation else { return [] }
         return draft.allCourseCuePoints.compactMap { cue in
             guard cue.lat != 0 || cue.lon != 0 else { return nil }
             return ElevationMarker(
@@ -1297,7 +1300,6 @@ private struct CourseEditorCuesheetSidebar: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                CuesheetVisibilityButton()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

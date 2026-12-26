@@ -562,7 +562,7 @@ struct CourseEditorView: View {
                             routingProfile: routingChoice,
                             toolState: toolState,
                             editTool: toolState.tool,
-                            toolCursor: toolState.cursor,
+                            toolCursor: toolState.mapCursor(routeBlocked: draft.isSelectedSectionEditLocked),
                             onSelectCue: { selectedCueIDs = [$0] },
                             onDeselectFocus: {
                                 selectedCueIDs.removeAll()
@@ -3646,7 +3646,15 @@ struct CourseEditMapView: NSViewRepresentable {
         /// 지도 위 마우스가 경로 가까이 오면 그 지점을 잡아 고도 그래프와 함께 표시한다.
         func handleMouseMoved(in map: HoverMapView, point: CGPoint) {
             // 경로 모드는 경로에 붙지 않으므로 경로 위 지점도 잡지 않는다.
-            guard appliedTool != .route, courseTrackPoints.count >= 2,
+            if appliedTool == .route {
+                clearHover(in: map)
+                // 경로를 이을 수 없는 상태면 포인터 옆에 까닭을 적는다.
+                if let caption = routeBlockCaption, !toolState.isSpaceDown {
+                    tooltip.show(in: map, at: point, caption: caption)
+                }
+                return
+            }
+            guard courseTrackPoints.count >= 2,
                   let projection = nearestProjectionOnMap(
                       map, pts: courseTrackPoints, to: point, breakAfter: courseSectionBreaks
                   ),
@@ -3663,6 +3671,13 @@ struct CourseEditMapView: NSViewRepresentable {
             hoverInfoBinding?.wrappedValue = info
             updateHoverDot(in: map, info: info)
             tooltip.show(in: map, at: point, info: info)
+        }
+
+        /// 경로 도구로 지도를 편집할 수 없는 까닭. 편집할 수 있으면 nil.
+        private var routeBlockCaption: String? {
+            if draft.isSectionSelectionCleared { return "레이어를 선택해야 사용 가능합니다" }
+            if draft.isSelectedSectionHidden { return "가린 레이어는 편집할 수 없습니다" }
+            return nil
         }
 
         func clearHover(in map: MKMapView) {
@@ -3783,6 +3798,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 if !zoomDrags { zoomDragStart = nil }
             }
             guard tool != appliedTool else { return }
+            // 경로 도구의 사용 불가 안내는 다른 도구로 바꾸면 지운다.
+            if appliedTool == .route { tooltip.hide() }
             appliedTool = tool
             for ann in map.annotations.compactMap({ $0 as? RoutePointAnnotation }) {
                 map.view(for: ann)?.isDraggable = tool.allowsRoutePointDrag

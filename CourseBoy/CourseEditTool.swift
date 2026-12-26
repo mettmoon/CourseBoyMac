@@ -80,6 +80,7 @@ final class CourseEditToolState {
     var isPanning = false
 
     /// 지금 지도·고도 그래프 위에 보일 커서. nil이면 기본 화살표.
+    /// 경로 도구의 마커 커서는 지도에서만 보이므로 여기서는 nil이다(`mapCursor`).
     var cursor: NSCursor? {
         if isSpaceDown { return isPanning ? .closedHand : .openHand }
         switch tool {
@@ -88,6 +89,16 @@ final class CourseEditToolState {
         case .zoom: return isOptionDown ? EditToolCursors.zoomOut : EditToolCursors.zoomIn
         }
     }
+
+    /// 지도 위에 보일 커서. 경로 도구에서는 마커 모양이며, 편집할 레이어가 없으면(`routeBlocked`)
+    /// 대각선을 그은 사용 불가 마커를 보인다.
+    func mapCursor(routeBlocked: Bool) -> NSCursor? {
+        guard tool == .route, !isSpaceDown else { return cursor }
+        return routeBlocked ? EditToolCursors.routeBlocked : EditToolCursors.route
+    }
+
+    /// 마우스가 가만히 있어도 키 이벤트 뒤에 커서를 다시 맞춰야 하는지. 도구 커서를 쓰는 동안이다.
+    var usesToolCursor: Bool { cursor != nil || tool == .route }
 
     /// SwiftUI 뷰(고도 그래프) 위에 보일 포인터. `cursor`와 같은 모양이며 nil이면 기본 화살표.
     /// SwiftUI ScrollView 안에서는 NSView 커서 사각형이 먹히지 않아 pointerStyle로 바꾼다.
@@ -124,6 +135,8 @@ final class CourseEditToolState {
             guard let window = view.window, window.isKeyWindow, !view.isHiddenOrHasHiddenAncestor else { continue }
             let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if view.visibleRect.contains(point) {
+                // 지도는 경로 도구의 마커 커서처럼 지도에서만 쓰는 커서를 따로 가진다.
+                let cursor = view is HoverMapView ? (view as? HoverMapView)?.toolCursor : cursor
                 (cursor ?? .arrow).set()
                 return
             }
@@ -213,11 +226,12 @@ final class CourseEditKeyMonitor {
             MainActor.assumeIsolated {
                 let editWindow = window()
                 let cursorBefore = state.cursor
+                let toolBefore = state.tool
                 let result = Self.handle(event, state: state, window: editWindow)
                 // 키로 커서가 바뀌었거나 도구 커서를 쓰는 중이면, 이벤트 처리와 커서 영역 재계산이
                 // 끝난 뒤 마우스 아래 커서를 다시 맞춘다. 마우스를 움직이지 않아도 바로 보이게 한다.
                 if let editWindow, event.window === editWindow,
-                   state.cursor != nil || state.cursor !== cursorBefore {
+                   state.usesToolCursor || state.cursor !== cursorBefore || state.tool != toolBefore {
                     DispatchQueue.main.async { state.applyCursorUnderMouse() }
                 }
                 return result
@@ -314,6 +328,53 @@ enum EditToolCursors {
     static let blade = make(symbol: "scissors", hotSpot: CGPoint(x: 0.5, y: 0.5))
     static let zoomIn = make(symbol: "plus.magnifyingglass", hotSpot: CGPoint(x: 0.42, y: 0.42))
     static let zoomOut = make(symbol: "minus.magnifyingglass", hotSpot: CGPoint(x: 0.42, y: 0.42))
+
+    /// 경로 도구 커서. 지도 마커 모양이며 뾰족한 끝이 클릭 지점이다.
+    static let route = makeMarker(blocked: false)
+    /// 편집할 레이어가 없어 경로를 이을 수 없을 때의 커서. 흐린 마커에 대각선을 긋는다.
+    static let routeBlocked = makeMarker(blocked: true)
+
+    private static func makeMarker(blocked: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 30)
+        let tip = CGPoint(x: 12, y: 1.5)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let center = CGPoint(x: 12, y: 19.5)
+            let radius: CGFloat = 8.5
+            let pin = NSBezierPath()
+            pin.move(to: tip)
+            pin.curve(to: CGPoint(x: center.x - radius, y: center.y),
+                      controlPoint1: CGPoint(x: 11, y: 7), controlPoint2: CGPoint(x: center.x - radius, y: 11))
+            pin.appendArc(withCenter: center, radius: radius, startAngle: 180, endAngle: 0, clockwise: true)
+            pin.curve(to: tip,
+                      controlPoint1: CGPoint(x: center.x + radius, y: 11), controlPoint2: CGPoint(x: 13, y: 7))
+            pin.close()
+            pin.lineJoinStyle = .round
+            pin.lineWidth = 3
+            NSColor.white.setStroke()
+            pin.stroke()
+            (blocked ? NSColor(white: 0.55, alpha: 1) : NSColor.black).setFill()
+            pin.fill()
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)).fill()
+
+            if blocked {
+                // 왼쪽 위에서 오른쪽 아래로 긋는 사용 불가 표시. 흰 테두리로 지도 위에서도 보이게 한다.
+                let slash = NSBezierPath()
+                slash.move(to: CGPoint(x: 3, y: 27))
+                slash.line(to: CGPoint(x: 21, y: 5))
+                slash.lineCapStyle = .round
+                slash.lineWidth = 5
+                NSColor.white.setStroke()
+                slash.stroke()
+                slash.lineWidth = 2.5
+                NSColor.systemRed.setStroke()
+                slash.stroke()
+            }
+            return true
+        }
+        // NSCursor의 hotSpot은 왼쪽 위가 원점이다.
+        return NSCursor(image: image, hotSpot: CGPoint(x: tip.x, y: size.height - tip.y))
+    }
 
     private static func make(symbol: String, hotSpot: CGPoint) -> NSCursor {
         let side: CGFloat = 24

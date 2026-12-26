@@ -167,7 +167,7 @@ final class HoverMapView: MKMapView {
     var onMouseButtonChanged: ((Bool) -> Void)?
     private var routeTrackingArea: NSTrackingArea?
     /// 편집 도구가 정한 커서. nil이면 MapKit 기본 커서를 쓴다.
-    private var toolCursor: NSCursor?
+    private(set) var toolCursor: NSCursor?
     /// 고른 이미지 레이어를 지도에서 끌어 조절하는 조작. 이미지 위에서 누른 드래그는 지도 대신 이쪽이 받는다.
     var imageManipulator: CourseImageLayerManipulator?
     private var isManipulatingImage = false
@@ -263,20 +263,29 @@ final class RouteHoverTooltip {
 
     /// 지도 좌표계의 `point` 옆에 말풍선을 띄운다. 지도 가장자리를 넘지 않도록 자리를 옮긴다.
     func show(in map: MKMapView, at point: CGPoint, info: RouteHoverInfo) {
-        let (bubble, label) = ensure(in: map)
-        label.stringValue = """
+        show(in: map, at: point, text: """
         방향 \(formatRouteDirection(info))
         거리 \(formatRouteDistance(info.distanceKm))
         고도 \(formatRouteElevation(info.elevationMeters))
         경사 \(formatRouteGrade(info.gradePercent))
-        """
+        """, minWidth: 126, maxWidth: 198)
+    }
 
-        let maxTextSize = CGSize(width: 180, height: 100)
+    /// 마우스 포인터 옆에 한두 줄짜리 안내 문구를 띄운다.
+    func show(in map: MKMapView, at point: CGPoint, caption: String) {
+        show(in: map, at: point, text: caption, minWidth: 0, maxWidth: 320)
+    }
+
+    private func show(in map: MKMapView, at point: CGPoint, text: String, minWidth: CGFloat, maxWidth: CGFloat) {
+        let (bubble, label) = ensure(in: map)
+        label.stringValue = text
+
+        let maxTextSize = CGSize(width: maxWidth - 18, height: 100)
         let textSize = label.attributedStringValue.boundingRect(
             with: maxTextSize,
             options: [.usesLineFragmentOrigin]
         ).size
-        let width = min(max(126, ceil(textSize.width) + 18), 198)
+        let width = min(max(minWidth, ceil(textSize.width) + 18), maxWidth)
         let height = ceil(textSize.height) + 14
 
         var origin = CGPoint(x: point.x + 14, y: point.y + 14)

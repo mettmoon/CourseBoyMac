@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CourseBoyKit
 import MapKit
 
@@ -10,6 +11,18 @@ final class DistanceMarkerAnnotation: MKPointAnnotation {
         self.distanceKm = distanceKm
         super.init()
         self.coordinate = coordinate
+    }
+}
+
+/// 거리 표시의 크기. 설정에서 바꾸며 글자와 테두리가 함께 커지고 작아진다.
+enum DistanceMarkerStyle {
+    static let scaleStorageKey = "distanceMarker.scale"
+    static let defaultScale = 1.0
+    static let scaleRange = 0.6 ... 2.0
+
+    static var scale: Double {
+        let stored = UserDefaults.standard.object(forKey: scaleStorageKey) as? Double ?? defaultScale
+        return min(max(stored, scaleRange.lowerBound), scaleRange.upperBound)
     }
 }
 
@@ -29,9 +42,28 @@ final class DistanceMarkerController {
     private var positions: [Position] = []
     /// 표시를 만들어 둔 범위. 화면이 이 안에서 움직이는 동안에는 다시 만들지 않는다.
     private var loadedRect = MKMapRect.null
+    /// 지금 놓인 표시를 그린 크기.
+    private var scale = DistanceMarkerStyle.scale
+    private weak var map: MKMapView?
+    private var settingsObserver: AnyCancellable?
 
-    static func intervalKm(pointsPerKm: Double) -> Double {
-        intervalsKm.first { $0 * pointsPerKm >= minimumSpacing } ?? intervalsKm[intervalsKm.count - 1]
+    init() {
+        // 설정에서 크기를 바꾸면 지도를 움직이지 않아도 바로 다시 그린다.
+        settingsObserver = NotificationCenter.default
+            .publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let map = self.map, self.scale != DistanceMarkerStyle.scale else { return }
+                    self.update(in: map)
+                }
+            }
+    }
+
+    /// 표시가 커지면 겹치지 않게 간격도 넓힌다. 작게 해도 더 촘촘해지지는 않는다.
+    static func intervalKm(pointsPerKm: Double, scale: Double = 1) -> Double {
+        let spacing = minimumSpacing * max(1, scale)
+        return intervalsKm.first { $0 * pointsPerKm >= spacing } ?? intervalsKm[intervalsKm.count - 1]
     }
 
     /// 코스 누적 거리가 `intervalKm`의 배수인 지점들. 시작점과 종료점은 S·F 핀이 있으므로 뺀다.
@@ -89,8 +121,19 @@ final class DistanceMarkerController {
 
     /// 지도가 움직이거나 배율이 바뀔 때마다 부른다. 간격과 범위가 그대로면 아무것도 하지 않는다.
     func update(in map: MKMapView) {
+        self.map = map
         guard trackPoints.count >= 2, let pointsPerKm = Self.pointsPerKm(in: map) else { return }
-        let interval = Self.intervalKm(pointsPerKm: pointsPerKm)
+        let newScale = DistanceMarkerStyle.scale
+        if newScale != scale {
+            scale = newScale
+            // 남는 표시는 뷰가 그대로라 그림만 바꿔 준다.
+            for marker in markers {
+                map.view(for: marker)?.image = makeDistanceMarkerImage(
+                    text: formatDistanceTick(marker.distanceKm), scale: newScale
+                )
+            }
+        }
+        let interval = Self.intervalKm(pointsPerKm: pointsPerKm, scale: scale)
         let visible = map.visibleMapRect
         guard interval != intervalKm || !loadedRect.contains(visible) else { return }
 
@@ -139,7 +182,9 @@ func distanceMarkerAnnotationView(for annotation: MKAnnotation, in map: MKMapVie
     let view = map.dequeueReusableAnnotationView(withIdentifier: identifier)
         ?? ClickThroughAnnotationView(annotation: annotation, reuseIdentifier: identifier)
     view.annotation = annotation
-    view.image = makeDistanceMarkerImage(text: formatDistanceTick(marker.distanceKm))
+    view.image = makeDistanceMarkerImage(
+        text: formatDistanceTick(marker.distanceKm), scale: DistanceMarkerStyle.scale
+    )
     view.centerOffset = .zero
     view.canShowCallout = false
     view.isEnabled = false
@@ -150,13 +195,14 @@ func distanceMarkerAnnotationView(for annotation: MKAnnotation, in map: MKMapVie
     return view
 }
 
-private func makeDistanceMarkerImage(text: String) -> NSImage {
+func makeDistanceMarkerImage(text: String, scale: Double) -> NSImage {
+    let scale = CGFloat(scale)
     let string = NSAttributedString(string: text, attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 10 * scale, weight: .semibold),
         .foregroundColor: NSColor.black.withAlphaComponent(0.8),
     ])
     let textSize = string.size()
-    let size = NSSize(width: ceil(textSize.width) + 10, height: ceil(textSize.height) + 4)
+    let size = NSSize(width: ceil(textSize.width + 10 * scale), height: ceil(textSize.height + 4 * scale))
     return NSImage(size: size, flipped: false) { rect in
         let path = NSBezierPath(
             roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),

@@ -1574,7 +1574,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 draft.selectSection(section.id)
                 onSelectSectionRange(draft.courseRangeKm(forSectionAt: index))
             } label: {
-                Text(formatRouteDistance(draft.sectionDistancesKm[index]))
+                Text(formatRouteDistance(draft.sectionDistanceKm(at: index)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .strikethrough(!section.isCourse)
@@ -1582,7 +1582,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!section.isCourse || draft.sectionDistancesKm[index] <= 0)
+            .disabled(!section.isCourse || draft.sectionDistanceKm(at: index) <= 0)
             .help(section.isCourse ? "이 섹션을 구간으로 선택" : "")
         }
         .frame(height: Self.sectionRowHeight)
@@ -1874,7 +1874,7 @@ private struct CourseEditorCuesheetSidebar: View {
         } label: {
             Label("이 섹션을 구간으로 선택", systemImage: "arrow.left.and.right")
         }
-        .disabled(!section.isCourse || draft.sectionDistancesKm[index] <= 0)
+        .disabled(!section.isCourse || draft.sectionDistanceKm(at: index) <= 0)
 
         Menu {
             ElevationSourceMenuItems { source in

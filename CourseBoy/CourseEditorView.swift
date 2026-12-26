@@ -88,6 +88,10 @@ struct CourseEditorView: View {
     /// 지도·고도 그래프를 클릭해 고정한 지점(코스 누적 거리, km).
     @State private var pinnedDistanceKm: Double?
     @State private var isInspectorPresented = true
+    /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간)을 따라 바뀐다.
+    @State private var inspectorTab: CourseInspectorTab = .course
+    /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
+    @State private var selectedLayerIDs: Set<UUID> = []
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
     @State private var zoomResetToken = 0
     /// 지도·고도 그래프 클릭이 하는 일(선택·블레이드·줌·경로)과 option·스페이스 키 상태.
@@ -200,6 +204,8 @@ struct CourseEditorView: View {
                 selectedImageLayerID: $selectedImageLayerID,
                 hasSurface: canShowSurface,
                 selectedCueIDs: $selectedCueIDs,
+                selectedLayerIDs: $selectedLayerIDs,
+                onLayerAction: { inspectorTab = .layer },
                 onEditCue: { editingCueID = $0 },
                 onSelectSectionRange: { selectSectionRange($0) },
                 onRefreshSectionElevation: { sectionID, source in
@@ -231,6 +237,14 @@ struct CourseEditorView: View {
         }
         .onChange(of: selectedCueIDs) { _, ids in
             syncRangeSelectionFromCueSelection(ids)
+            // 두 개를 고르면 구간이 되어 선택 구간 탭으로 간다(아래 rangeSelection 변경).
+            if !ids.isEmpty, ids.count != 2 { inspectorTab = .cue }
+        }
+        .onChange(of: rangeSelection) { _, range in
+            if range != nil { inspectorTab = .range }
+        }
+        .onChange(of: pinnedDistanceKm) { _, km in
+            if km != nil { inspectorTab = .range }
         }
         .onChange(of: draft.allCourseCuePoints.map(\.id)) { _, ids in
             // 지워졌거나 가린 섹션으로 들어간 큐는 선택에서 뺀다.
@@ -359,6 +373,8 @@ struct CourseEditorView: View {
             startKm: range.lowerBound, endKm: range.upperBound, isDragging: false
         )
         pinnedDistanceKm = nil
+        // 같은 구간을 다시 골라 값이 그대로여도 선택 구간 탭으로 간다.
+        inspectorTab = .range
         if selectedCueIDs.isEmpty {
             rangeSelection = selection
         } else {
@@ -431,8 +447,40 @@ struct CourseEditorView: View {
         .padding(16)
     }
 
-    @ViewBuilder
+    /// 탭(코스·레이어·큐시트·선택 구간)과 고른 탭의 내용.
     private var selectionInspectorPane: some View {
+        VStack(spacing: 0) {
+            Picker("정보", selection: $inspectorTab) {
+                ForEach(CourseInspectorTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            if inspectorTab == .range {
+                rangeInspectorPane
+            } else {
+                CourseEditorInspectorView(
+                    tab: inspectorTab,
+                    course: course,
+                    draft: draft,
+                    selectedCueIDs: selectedCueIDs,
+                    selectedLayerIDs: selectedLayerIDs,
+                    surfaceStatus: surfaceStatus,
+                    onEditCue: { editingCueID = $0 }
+                )
+            }
+        }
+    }
+
+    /// 선택 구간 탭: 끌어 고른 구간과 눌러 고정한 지점.
+    @ViewBuilder
+    private var rangeInspectorPane: some View {
         if rangeSelection != nil || pinnedDistanceKm != nil {
             VStack(spacing: 0) {
                 SelectionInspectorStack(
@@ -461,12 +509,10 @@ struct CourseEditorView: View {
                 }
             }
         } else {
-            CourseEditorCueInspectorView(
-                course: course,
-                draft: draft,
-                selectedCueID: selectedCueID,
-                surfaceStatus: surfaceStatus,
-                onEditCue: { editingCueID = $0 }
+            CourseInspectorEmptyView(
+                title: "선택된 구간이 없습니다",
+                systemImage: "arrow.left.and.right",
+                hint: "고도 그래프를 끌어 구간을 고르거나,\n지도의 경로나 고도 그래프를 눌러 지점을 고르세요."
             )
         }
     }
@@ -1258,6 +1304,10 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
     var hasSurface: Bool = false
     @Binding var selectedCueIDs: Set<UUID>
+    /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
+    @Binding var selectedLayerIDs: Set<UUID>
+    /// 레이어를 고르거나 더했을 때 부른다(우측 인스펙터가 레이어 탭으로 간다).
+    var onLayerAction: () -> Void = {}
     var onEditCue: (UUID) -> Void
     /// 섹션의 거리 칸을 눌렀을 때 그 섹션의 코스 거리 범위(km)를 넘긴다.
     var onSelectSectionRange: (ClosedRange<Double>) -> Void = { _ in }
@@ -1277,8 +1327,6 @@ private struct CourseEditorCuesheetSidebar: View {
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
-    /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
-    @State private var selectedLayerIDs: Set<UUID> = []
     /// 목록 선택을 마지막으로 바꾼 클릭. 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
     @State private var lastSelectionClick: (eventNumber: Int?, time: Date)?
     @State private var renamingSectionID: UUID?
@@ -1397,6 +1445,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 let target = draft.sections.first { added.contains($0.id) }
                     ?? (newValue.contains(draft.selectedSectionID) ? nil : draft.sections.first { newValue.contains($0.id) })
                 if let target { draft.selectSection(target.id) }
+                if !newValue.isEmpty { onLayerAction() }
             }
         )
     }
@@ -1429,6 +1478,7 @@ private struct CourseEditorCuesheetSidebar: View {
 
                     Button {
                         draft.duplicateSection(draft.selectedSectionID)
+                        onLayerAction()
                     } label: {
                         Label("섹션 복제", systemImage: "plus.square.on.square")
                     }
@@ -1449,6 +1499,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 Menu {
                     Button {
                         draft.addSection()
+                        onLayerAction()
                     } label: {
                         Label("빈 섹션 추가", systemImage: "plus")
                     }
@@ -1808,7 +1859,10 @@ private struct CourseEditorCuesheetSidebar: View {
                 atLayerIndex: layerIndex,
                 actionName: images.isEmpty ? "파일에서 섹션 추가" : "레이어 추가"
             )
-            if !sections.isEmpty { selectedLayerIDs = [draft.selectedSectionID] }
+            if !sections.isEmpty {
+                selectedLayerIDs = [draft.selectedSectionID]
+                onLayerAction()
+            }
             if picksSections {
                 sectionImportCandidates = CourseSectionImportCandidates(
                     fileName: courseFiles[0].name,
@@ -1829,7 +1883,12 @@ private struct CourseEditorCuesheetSidebar: View {
                 insertImportedSections(courseFiles.flatMap(\.sections), includeInCourse: false)
             }
         }
-        if let first = images.first { selectedImageLayerID = first.id }
+        if let first = images.first {
+            selectedImageLayerID = first.id
+            // 이미지만 넣었으면 그 이미지를 골라 레이어 탭에서 바로 보이게 한다.
+            if courseFiles.isEmpty { selectedLayerIDs = [first.id] }
+            onLayerAction()
+        }
 
         if !failed.isEmpty {
             showSectionImportError("파일을 불러올 수 없습니다.", detail: failed.joined(separator: "\n"))
@@ -1856,6 +1915,7 @@ private struct CourseEditorCuesheetSidebar: View {
             draft.insertSections(sections)
         }
         selectedLayerIDs = [draft.selectedSectionID]
+        onLayerAction()
     }
 
     private func showSectionImportError(_ message: String, detail: String) {
@@ -2234,14 +2294,52 @@ private struct CuePointEditSheet: View {
     }
 }
 
-// MARK: - CourseEditorCueInspectorView
+// MARK: - CourseInspectorTab
 
-/// 우측 인스펙터. 큐를 하나 고르면 그 큐의 상세 정보와 "수정"·"삭제" 버튼을,
-/// 고르지 않았으면 코스 개요(코스 전체와, 섹션을 골랐으면 그 섹션)를 보여 준다. 거리는 모두 코스 전체 기준이다.
-private struct CourseEditorCueInspectorView: View {
+/// 우측 인스펙터의 탭.
+enum CourseInspectorTab: String, CaseIterable, Identifiable {
+    case course, layer, cue, range
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .course: "코스"
+        case .layer: "레이어"
+        case .cue: "큐시트"
+        case .range: "선택 구간"
+        }
+    }
+}
+
+/// 탭에 보여 줄 것을 고르지 않았을 때의 빈 화면. 남는 자리를 채워 가운데에 놓인다.
+private struct CourseInspectorEmptyView: View {
+    var title: String
+    var systemImage: String
+    var hint: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
+            Text(hint)
+                .font(.caption)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - CourseEditorInspectorView
+
+/// 우측 인스펙터의 코스·레이어·큐시트 탭 내용.
+/// 코스 탭은 코스 개요를, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
+/// 큐시트 탭은 고른 큐의 상세 정보와 "수정"·"삭제" 버튼을 보여 준다. 거리는 모두 코스 전체 기준이다.
+private struct CourseEditorInspectorView: View {
+    var tab: CourseInspectorTab
     var course: CourseRecord
     var draft: CourseEditorDraft
-    var selectedCueID: UUID?
+    var selectedCueIDs: Set<UUID>
+    var selectedLayerIDs: Set<UUID>
     /// 지도 파일로 구한 노면. nil이면 노면 섹션을 보이지 않는다.
     var surfaceStatus: CourseSurfaceStatus? = nil
     var onEditCue: (UUID) -> Void
@@ -2305,27 +2403,212 @@ private struct CourseEditorCueInspectorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleHeader
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+        switch tab {
+        case .course, .range:
+            VStack(spacing: 0) {
+                titleHeader
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
 
-            Divider()
+                Divider()
 
-            if let cueID = selectedCueID,
-               let cue = sortedCues.first(where: { $0.id == cueID }) {
-                ScrollView {
-                    cueDetail(cue: cue)
-                        .padding(16)
-                }
-            } else {
                 ScrollView {
                     courseOverview()
                         .padding(16)
                 }
             }
+        case .layer:
+            layerTab
+        case .cue:
+            cueTab
         }
     }
+
+    // MARK: 큐시트 탭
+
+    @ViewBuilder
+    private var cueTab: some View {
+        let selected = sortedCues.filter { selectedCueIDs.contains($0.id) }
+        if selected.count == 1, let cue = selected.first {
+            ScrollView {
+                cueDetail(cue: cue)
+                    .padding(16)
+            }
+        } else if selected.isEmpty {
+            CourseInspectorEmptyView(
+                title: "선택된 큐시트가 없습니다",
+                systemImage: "list.bullet.rectangle",
+                hint: "왼쪽 큐시트 목록이나 지도에서\n큐시트 항목을 고르세요."
+            )
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("큐시트 \(selected.count)개 선택")
+                            .font(.title3.weight(.semibold))
+                        Text("하나만 고르면 상세 정보를 볼 수 있습니다.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    section(title: "고른 큐시트", icon: "list.bullet.rectangle") {
+                        ForEach(selected) { cue in
+                            infoRow(cueDisplayName(cue), value: formatRouteDistance(cueDistanceKm(cue, trackPoints: trackPoints)))
+                        }
+                    }
+                }
+                .padding(16)
+            }
+        }
+    }
+
+    // MARK: 레이어 탭
+
+    @ViewBuilder
+    private var layerTab: some View {
+        let selected = draft.layers.filter { selectedLayerIDs.contains($0.id) }
+        if selected.count == 1, let layer = selected.first {
+            ScrollView {
+                Group {
+                    switch layer {
+                    case .section(let section, let index): sectionDetail(section, index: index)
+                    case .image(let image): imageDetail(image)
+                    }
+                }
+                .padding(16)
+            }
+        } else if selected.isEmpty {
+            CourseInspectorEmptyView(
+                title: "선택된 레이어가 없습니다",
+                systemImage: "square.stack.3d.up",
+                hint: "왼쪽 레이어 목록에서\n섹션이나 이미지를 고르세요."
+            )
+        } else {
+            ScrollView {
+                multipleLayersDetail(selected)
+                    .padding(16)
+            }
+        }
+    }
+
+    private func layerHeader(_ title: String, kind: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(2)
+            Text(kind)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionDetail(_ layer: CourseSection, index: Int) -> some View {
+        let km = draft.sectionDistanceKm(at: index)
+        let range = draft.courseRangeKm(forSectionAt: index)
+        let hasElevation = layer.trackPoints.contains { $0.ele != nil }
+        let gain = hasElevation ? draft.elevationGainM(forSectionAt: index) : nil
+        let loss = hasElevation ? draft.elevationLossM(forSectionAt: index) : nil
+
+        VStack(alignment: .leading, spacing: 20) {
+            layerHeader(layer.displayName(at: index), kind: "섹션")
+
+            section(title: "상태", icon: "eye") {
+                infoRow("표시", value: layer.isHidden ? "가림" : "보임")
+                infoRow("코스", value: layer.isCourse ? "포함" : "제외")
+                infoRow("색 방식", value: layer.colorMode.label)
+                infoRow("불투명도", value: formatPercent(layer.opacity))
+            }
+
+            section(title: "주행 요약", icon: "speedometer") {
+                infoRow("거리", value: formatRouteDistance(km))
+                if layer.isCourse {
+                    infoRow("코스 구간", value: "\(formatRouteDistance(range.lowerBound)) – \(formatRouteDistance(range.upperBound))")
+                }
+                infoRow("획득고도", value: formatEle(gain), valueColor: .red)
+                infoRow("누적 하강", value: formatEle(loss), valueColor: .blue)
+                infoRow("상승 밀도", value: formatElevationDensity(gain, totalKm: km))
+            }
+
+            section(title: "경로 구성", icon: "point.3.connected.trianglepath.dotted") {
+                infoRow("경유지", value: formatCount(layer.routePoints.count))
+                infoRow("트랙 구간", value: formatCount(layer.legs.count))
+                infoRow("트랙 포인트", value: formatCount(layer.trackPoints.count))
+                infoRow("큐", value: formatCount(layer.cuePoints.count))
+                infoRow("고도 데이터", value: hasElevation ? "있음" : "없음")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func imageDetail(_ image: CourseImageLayer) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            layerHeader(image.name, kind: "이미지")
+
+            section(title: "상태", icon: "eye") {
+                infoRow("표시", value: image.isVisible ? "보임" : "가림")
+                infoRow("불투명도", value: formatPercent(image.opacity))
+                infoRow("파일 경로", value: displayText(image.filePath))
+            }
+
+            section(title: "배치", icon: "map") {
+                if image.isPlaced {
+                    infoRow("가로", value: formatRouteDistance(image.widthMeters / 1000))
+                    infoRow("세로", value: formatRouteDistance(image.widthMeters * image.aspect / 1000))
+                    infoRow("회전", value: String(format: "%.1f°", image.rotationDegrees))
+                    infoRow("중심", value: String(format: "%.5f, %.5f", image.centerLat, image.centerLon))
+                } else {
+                    Text("아직 지도에 자리를 잡지 않았습니다.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func multipleLayersDetail(_ layers: [CourseLayer]) -> some View {
+        let sectionIndices: [Int] = layers.compactMap {
+            if case .section(_, let index) = $0 { return index }
+            return nil
+        }
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("레이어 \(layers.count)개 선택")
+                    .font(.title3.weight(.semibold))
+                Text("하나만 고르면 상세 정보를 볼 수 있습니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            section(title: "고른 레이어", icon: "square.stack.3d.up") {
+                ForEach(layers) { layer in
+                    switch layer {
+                    case .section(let layer, let index):
+                        infoRow(layer.displayName(at: index), value: formatRouteDistance(draft.sectionDistanceKm(at: index)))
+                    case .image(let image):
+                        infoRow(image.name, value: "이미지")
+                    }
+                }
+            }
+
+            if sectionIndices.count > 1 {
+                section(title: "섹션 합계", icon: "speedometer") {
+                    infoRow("거리", value: formatRouteDistance(sectionIndices.reduce(0) { $0 + draft.sectionDistanceKm(at: $1) }))
+                    infoRow("획득고도", value: formatEle(sectionIndices.reduce(0) { $0 + draft.elevationGainM(forSectionAt: $1) }), valueColor: .red)
+                    infoRow("누적 하강", value: formatEle(sectionIndices.reduce(0) { $0 + draft.elevationLossM(forSectionAt: $1) }), valueColor: .blue)
+                }
+            }
+        }
+    }
+
+    private func formatPercent(_ value: Double) -> String {
+        "\(Int((value * 100).rounded()))%"
+    }
+
+    // MARK: 코스 탭
 
     @ViewBuilder
     private func courseOverview() -> some View {
@@ -2336,18 +2619,10 @@ private struct CourseEditorCueInspectorView: View {
         let courseIndices = draft.sections.indices.filter { draft.sections[$0].isCourse }
         let totalGain = courseIndices.reduce(0) { $0 + draft.elevationGainM(forSectionAt: $1) }
         let totalLoss = courseIndices.reduce(0) { $0 + draft.elevationLossM(forSectionAt: $1) }
-        let activeIndex = draft.selectedSectionIndex
-        let activeSection = draft.sections[activeIndex]
-        let activeKm = draft.sectionDistancesKm[activeIndex]
 
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("코스 개요")
-                    .font(.title3.weight(.semibold))
-                Text("큐시트를 선택하지 않은 상태입니다.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text("코스 개요")
+                .font(.title3.weight(.semibold))
 
             section(title: "기본 정보", icon: "doc.text") {
                 infoRow("생성일", value: formatDate(course.createdAt))
@@ -2382,20 +2657,6 @@ private struct CourseEditorCueInspectorView: View {
                 infoRow("트랙 구간", value: formatCount(draft.sections.reduce(0) { $0 + $1.legs.count }))
                 infoRow("트랙 포인트", value: formatCount(pts.count))
                 infoRow("고도 데이터", value: elevation.hasData ? "있음" : "없음")
-            }
-
-            // 섹션 선택을 풀었으면 보여 줄 섹션이 없다.
-            if !draft.isSectionSelectionCleared {
-                section(title: "선택한 섹션", icon: "square.stack.3d.up") {
-                    infoRow("이름", value: activeSection.displayName(at: activeIndex)
-                        + (activeSection.isHidden ? " (가림)" : activeSection.isCourse ? "" : " (코스 제외)"))
-                    infoRow("거리", value: formatRouteDistance(activeKm))
-                    infoRow("획득고도", value: formatEle(draft.elevationGainM(forSectionAt: activeIndex)), valueColor: .red)
-                    infoRow("누적 하강", value: formatEle(draft.elevationLossM(forSectionAt: activeIndex)), valueColor: .blue)
-                    infoRow("경유지", value: formatCount(activeSection.routePoints.count))
-                    infoRow("트랙 구간", value: formatCount(activeSection.legs.count))
-                    infoRow("큐", value: formatCount(activeSection.cuePoints.count))
-                }
             }
 
             section(title: "큐시트 요약", icon: "list.bullet.rectangle") {

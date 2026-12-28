@@ -191,6 +191,9 @@ final class HoverMapView: MKMapView {
             toolCursor.set()
         } else {
             super.cursorUpdate(with: event)
+            // MapKit은 커서를 정하지 않으므로, 옆 패널 경계에서 넘어온 크기 조절 커서가 그대로 남는다.
+            // 경계를 끄는 중이 아니면 화살표로 되돌린다.
+            if NSEvent.pressedMouseButtons == 0 { NSCursor.arrow.set() }
         }
     }
 

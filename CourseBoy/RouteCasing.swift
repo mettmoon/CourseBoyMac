@@ -12,7 +12,7 @@ final class RouteCasingPolyline: MKPolyline {
     static let borderWidth: CGFloat = 1.25
     /// 고른 섹션에 두르는 흰 테두리의 색과 한쪽 두께(pt).
     static let selectedColor = NSColor.white
-    static let selectedBorderWidth: CGFloat = 2.5
+    static let selectedBorderWidth: CGFloat = 5
 
     /// 섹션 색과 이어져 보이면서 지도와는 구분되는 어두운 색.
     static func color(for sectionColor: NSColor) -> NSColor {

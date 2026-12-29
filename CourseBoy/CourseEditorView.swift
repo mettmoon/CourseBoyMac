@@ -3137,7 +3137,6 @@ struct CourseEditMapView: NSViewRepresentable {
         }
         map.imageManipulator = coordinator.imageManipulator
         map.delegate = context.coordinator
-        map.showsCompass = true
         map.showsScale = true
         let style = AppliedMapStyle(style: mapStyle, isFlat: tileSource != nil)
         applyMapStyle(mapStyle, to: map, flat: style.isFlat)

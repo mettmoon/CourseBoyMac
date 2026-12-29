@@ -70,6 +70,7 @@ func applyMapStyle(_ style: MapStyleOption, to map: MKMapView, flat: Bool = fals
     map.appearance = style.appearance
     map.preferredConfiguration = style.makeConfiguration(flat: flat)
     map.syncOpenStreetMapOverlay(style == .openStreetMap)
+    map.placeCompass(aboveAttribution: style == .openStreetMap)
 }
 
 /// 지도에 마지막으로 적용한 스타일. 같은 값이면 다시 적용하지 않는다.

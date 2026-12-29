@@ -596,7 +596,6 @@ private struct RouteMapRepresentable: NSViewRepresentable {
         let map = HoverMapView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
         let coordinator = context.coordinator
         map.delegate = context.coordinator
-        map.showsCompass = true
         map.showsScale = true
         applyMapStyle(mapStyle, to: map, flat: appliedStyle.isFlat)
         coordinator.appliedMapStyle = appliedStyle

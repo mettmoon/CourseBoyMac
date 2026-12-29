@@ -321,6 +321,32 @@ extension MKMapView {
     }
 }
 
+extension MKMapView {
+    private static let compassBottomConstraintID = "CourseBoy.compassBottom"
+
+    /// 나침반을 지도 오른쪽 아래에 직접 놓는다. 기본 나침반은 자리를 옮길 수 없어 같은 구석에 띄우는
+    /// OpenStreetMap 저작권 표시와 겹치므로, 그 표시가 보이는 동안에는 나침반을 그 위로 올린다.
+    func placeCompass(aboveAttribution: Bool) {
+        // 저작권 표시는 아래에서 24pt 띄운 16pt 높이라 40pt까지 차지한다. 평소에는 Apple의 '법적 고지'만 피한다.
+        let bottomInset: CGFloat = aboveAttribution ? 46 : 24
+        if let existing = constraints.first(where: { $0.identifier == Self.compassBottomConstraintID }) {
+            existing.constant = -bottomInset
+            return
+        }
+        showsCompass = false
+        let compass = MKCompassButton(mapView: self)
+        compass.compassVisibility = .adaptive
+        compass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(compass)
+        let bottom = compass.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -bottomInset)
+        bottom.identifier = Self.compassBottomConstraintID
+        NSLayoutConstraint.activate([
+            compass.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            bottom
+        ])
+    }
+}
+
 extension View {
     /// OpenStreetMap을 기본 지도로 쓰는 동안 지도 오른쪽 아래에 저작권 표시를 띄운다.
     func openStreetMapAttribution(shown: Bool) -> some View {

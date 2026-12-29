@@ -35,7 +35,8 @@ struct ElevationChartView: View {
     /// 섹션별 거리 구간(km)과 색. 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다.
     var sectionBands: [ElevationSectionBand] = []
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
-    var onTapDistance: ((Double) -> Void)? = nil
+    /// false를 돌려주면 누른 지점을 고정하지 않는다.
+    var onTapDistance: ((Double) -> Bool)? = nil
     /// 코스 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
     var toolState: CourseEditToolState? = nil
     /// true면 상단 툴바에 큐시트 표시를 켜고 끄는 버튼을 둔다. 끄면 부르는 쪽이 `markers`를 비운다.
@@ -1252,10 +1253,12 @@ struct ElevationChartView: View {
                 break
             }
         }
+        // 누른 지점을 고정할지는 상위가 정한다(선택하지 않은 레이어를 누르면 레이어만 고른다).
+        var pinsTappedPoint = true
         if let onTapDistance, !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 {
-            onTapDistance(kmAtX(location.x, contentWidth: contentWidth))
+            pinsTappedPoint = onTapDistance(kmAtX(location.x, contentWidth: contentWidth))
         }
-        if pinnedDistanceKm != nil, !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 {
+        if pinsTappedPoint, pinnedDistanceKm != nil, !trackPoints.isEmpty, totalKm > 0, contentWidth > 0 {
             let km = kmAtX(location.x, contentWidth: contentWidth)
             pinnedDistanceKm?.wrappedValue = km
         }

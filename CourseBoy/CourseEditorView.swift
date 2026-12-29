@@ -88,7 +88,7 @@ struct CourseEditorView: View {
     /// 지도·고도 그래프를 클릭해 고정한 지점(코스 누적 거리, km).
     @State private var pinnedDistanceKm: Double?
     @State private var isInspectorPresented = true
-    /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간)을 따라 바뀐다.
+    /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간·지점)을 따라 바뀐다.
     @State private var inspectorTab: CourseInspectorTab = .course
     /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
     @State private var selectedLayerIDs: Set<UUID> = []
@@ -244,7 +244,7 @@ struct CourseEditorView: View {
             if range != nil { inspectorTab = .range }
         }
         .onChange(of: pinnedDistanceKm) { _, km in
-            if km != nil { inspectorTab = .range }
+            if km != nil { inspectorTab = .point }
         }
         .onChange(of: draft.allCourseCuePoints.map(\.id)) { _, ids in
             // 지워졌거나 가린 섹션으로 들어간 큐는 선택에서 뺀다.
@@ -384,10 +384,15 @@ struct CourseEditorView: View {
     }
 
     /// 누른 지점이 속한 섹션을 고른다.
-    private func selectSection(atCourseDistanceKm km: Double) {
-        if let index = draft.sectionIndex(containingCourseDistanceKm: km) {
-            draft.selectSection(draft.sections[index].id)
-        }
+    /// 지도 경로·고도 그래프에서 누른 지점의 섹션을 고른다.
+    /// 이미 선택되어 있던 섹션을 눌렀을 때만 true를 돌려준다. 그때만 누른 지점을 고정한다.
+    @discardableResult
+    private func selectSection(atCourseDistanceKm km: Double) -> Bool {
+        guard let index = draft.sectionIndex(containingCourseDistanceKm: km) else { return false }
+        let id = draft.sections[index].id
+        let wasSelected = draft.highlightedSectionID == id
+        draft.selectSection(id)
+        return wasSelected
     }
 
     private func sectionIndex(containing range: ChartRangeSelection) -> Int? {
@@ -447,7 +452,7 @@ struct CourseEditorView: View {
         .padding(16)
     }
 
-    /// 탭(코스·레이어·큐시트·선택 구간)과 고른 탭의 내용.
+    /// 탭(코스·레이어·큐시트·선택 구간·선택 위치)과 고른 탭의 내용.
     private var selectionInspectorPane: some View {
         VStack(spacing: 0) {
             Picker("정보", selection: $inspectorTab) {
@@ -464,6 +469,8 @@ struct CourseEditorView: View {
 
             if inspectorTab == .range {
                 rangeInspectorPane
+            } else if inspectorTab == .point {
+                pointInspectorPane
             } else {
                 CourseEditorInspectorView(
                     tab: inspectorTab,
@@ -483,17 +490,34 @@ struct CourseEditorView: View {
         }
     }
 
-    /// 선택 구간 탭: 끌어 고른 구간과 눌러 고정한 지점.
+    /// 선택 위치 탭: 선택한 레이어의 경로나 고도 그래프를 눌러 고정한 지점.
+    @ViewBuilder
+    private var pointInspectorPane: some View {
+        if let km = pinnedDistanceKm {
+            PinnedPointInspectorView(
+                trackPoints: draft.allCourseTrackPoints,
+                distanceKm: km,
+                onClear: { pinnedDistanceKm = nil }
+            )
+        } else {
+            CourseInspectorEmptyView(
+                title: "선택된 위치가 없습니다",
+                systemImage: "mappin.circle",
+                hint: "선택한 레이어의 지도 경로나 고도 그래프를 눌러\n지점을 고르세요."
+            )
+        }
+    }
+
+    /// 선택 구간 탭: 끌어 고른 구간.
     @ViewBuilder
     private var rangeInspectorPane: some View {
-        if rangeSelection != nil || pinnedDistanceKm != nil {
+        if rangeSelection != nil {
             VStack(spacing: 0) {
                 SelectionInspectorStack(
                     trackPoints: draft.allCourseTrackPoints,
                     rangeSelection: rangeSelection,
-                    pinnedDistanceKm: pinnedDistanceKm,
-                    onClearRange: { clearRangeSelection() },
-                    onClearPin: { pinnedDistanceKm = nil }
+                    pinnedDistanceKm: nil,
+                    onClearRange: { clearRangeSelection() }
                 )
                 if let range = rangeSelection {
                     Divider()
@@ -517,7 +541,7 @@ struct CourseEditorView: View {
             CourseInspectorEmptyView(
                 title: "선택된 구간이 없습니다",
                 systemImage: "arrow.left.and.right",
-                hint: "고도 그래프를 끌어 구간을 고르거나,\n지도의 경로나 고도 그래프를 눌러 지점을 고르세요."
+                hint: "고도 그래프를 끌어 구간을 고르세요."
             )
         }
     }
@@ -581,9 +605,11 @@ struct CourseEditorView: View {
                                 performSearch(in: rect)
                             },
                             onSelectRoute: { courseKm in
-                                // 누른 경로의 섹션을 고르고 그 지점을 고정한다.
-                                selectSection(atCourseDistanceKm: courseKm)
-                                pinnedDistanceKm = courseKm
+                                // 선택하지 않은 섹션의 경로를 누르면 그 섹션만 고른다.
+                                // 이미 선택한 섹션의 경로를 눌렀을 때만 그 지점을 고정한다.
+                                if selectSection(atCourseDistanceKm: courseKm) {
+                                    pinnedDistanceKm = courseKm
+                                }
                             },
                             onBladeSplit: { courseKm in
                                 splitSectionFromElevation(distanceKm: courseKm)
@@ -699,7 +725,7 @@ struct CourseEditorView: View {
                 unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? [],
                 sectionBands: elevationSectionBands(),
                 onTapDistance: { km in
-                    // 누른 지점의 섹션을 고른다. 지점 고정은 그래프가 맡는다.
+                    // 누른 지점의 섹션을 고른다. 이미 선택한 섹션을 눌렀을 때만 그래프가 지점을 고정한다.
                     selectSection(atCourseDistanceKm: km)
                 },
                 toolState: toolState,
@@ -2337,7 +2363,7 @@ private struct CuePointEditSheet: View {
 
 /// 우측 인스펙터의 탭.
 enum CourseInspectorTab: String, CaseIterable, Identifiable {
-    case course, layer, cue, range
+    case course, layer, cue, range, point
 
     var id: String { rawValue }
 
@@ -2347,6 +2373,7 @@ enum CourseInspectorTab: String, CaseIterable, Identifiable {
         case .layer: "레이어"
         case .cue: "큐시트"
         case .range: "선택 구간"
+        case .point: "선택 위치"
         }
     }
 }
@@ -2447,7 +2474,7 @@ private struct CourseEditorInspectorView: View {
 
     var body: some View {
         switch tab {
-        case .course, .range:
+        case .course, .range, .point:
             VStack(spacing: 0) {
                 titleHeader
                     .padding(.horizontal, 12)

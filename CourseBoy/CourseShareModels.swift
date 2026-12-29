@@ -239,6 +239,13 @@ struct CourseShareSnapshot: Sendable {
             .map { $0.startKm ... $0.endKm } ?? []
     }
 
+    /// 노면을 알 수 없는 구간(km). 고도표에서 이 구간의 선은 긋지 않는다.
+    var unknownSurfaceRangesKm: [ClosedRange<Double>] {
+        surfaceAnalysis?.runs
+            .filter { $0.surface == .unknown && $0.endKm > $0.startKm }
+            .map { $0.startKm ... $0.endKm } ?? []
+    }
+
     var allTrackPoints: [TrackPoint] {
         sectionTrackPoints.flatMap { $0 }
     }

@@ -32,6 +32,8 @@ struct ElevationChartView: View {
     var onBackgroundClick: (() -> Void)? = nil
     /// 비포장 구간(km). 이 구간의 고도 선은 점선으로 긋는다.
     var unpavedRangesKm: [ClosedRange<Double>] = []
+    /// 노면을 알 수 없는 구간(km). 이 구간에는 고도 선을 긋지 않는다.
+    var unknownSurfaceRangesKm: [ClosedRange<Double>] = []
     /// 섹션별 거리 구간(km)과 색. 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다.
     var sectionBands: [ElevationSectionBand] = []
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
@@ -601,15 +603,18 @@ struct ElevationChartView: View {
         let groupEnds = elevationCache.breakBeforeIndices.sorted() + [normalized.count]
 
         // 비포장 구간은 같은 두께의 점선, 나머지는 실선으로 긋는다.
-        let unpavedClip: Path? = {
+        func surfaceClip(_ ranges: [ClosedRange<Double>]) -> Path? {
             var path = Path()
-            for range in unpavedRangesKm where range.upperBound > range.lowerBound {
+            for range in ranges where range.upperBound > range.lowerBound {
                 let x1 = xPos(range.lowerBound)
                 let x2 = xPos(range.upperBound)
                 path.addRect(CGRect(x: x1, y: 0, width: max(x2 - x1, 0.5), height: size.height))
             }
             return path.isEmpty ? nil : path
-        }()
+        }
+        let unpavedClip = surfaceClip(unpavedRangesKm)
+        // 노면을 알 수 없는 구간에는 선을 긋지 않는다. 경사도 면은 그대로 칠한다.
+        let unknownClip = surfaceClip(unknownSurfaceRangesKm)
 
         // 비포장 구간이 있으면 포장 구간도 같은 두께와 진하기로 그어 실선과 점선의 차이만 보이게 한다(모바일과 같다).
         let showsSurface = unpavedClip != nil
@@ -617,6 +622,12 @@ struct ElevationChartView: View {
         let lineColor = Color.primary.opacity(showsSurface ? 0.9 : 0.55)
 
         func strokeElevationLine(_ line: Path, in context: GraphicsContext, color: Color) {
+            var context = context
+            if let unknownClip {
+                var known = Path(CGRect(origin: .zero, size: size))
+                known.addPath(unknownClip)
+                context.clip(to: known, style: FillStyle(eoFill: true))
+            }
             guard let unpavedClip else {
                 context.stroke(line, with: .color(color),
                                style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))

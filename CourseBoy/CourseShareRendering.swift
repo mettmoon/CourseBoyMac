@@ -867,6 +867,7 @@ private enum CourseShareElevationRenderer {
             drawElevationProfile(
                 sectionTrackPoints: snapshot.sectionTrackPoints,
                 unpavedRangesKm: showsSurface ? snapshot.unpavedRangesKm : [],
+                unknownSurfaceRangesKm: showsSurface ? snapshot.unknownSurfaceRangesKm : [],
                 plotRect: plotRect,
                 totalKm: totalKm,
                 minimumElevation: minimumElevation,
@@ -966,6 +967,7 @@ private enum CourseShareElevationRenderer {
     private static func drawElevationProfile(
         sectionTrackPoints: [[TrackPoint]],
         unpavedRangesKm: [ClosedRange<Double>],
+        unknownSurfaceRangesKm: [ClosedRange<Double>],
         plotRect: NSRect,
         totalKm: Double,
         minimumElevation: Double,
@@ -1040,21 +1042,35 @@ private enum CourseShareElevationRenderer {
         }
 
         // 비포장 구간이 있으면 포장 구간 선도 같은 두께와 진하기로 그어 실선과 점선의 차이만 보이게 한다.
-        let unpavedRects = unpavedRangesKm.map { range -> NSRect in
-            let minX = x(range.lowerBound)
-            return NSRect(
-                x: minX,
-                y: plotRect.minY - 2,
-                width: max(x(range.upperBound) - minX, 0.5),
-                height: plotRect.height + 4
-            )
+        func surfaceRects(_ ranges: [ClosedRange<Double>]) -> [NSRect] {
+            ranges.map { range in
+                let minX = x(range.lowerBound)
+                return NSRect(
+                    x: minX,
+                    y: plotRect.minY - 2,
+                    width: max(x(range.upperBound) - minX, 0.5),
+                    height: plotRect.height + 4
+                )
+            }
         }
+        let unpavedRects = surfaceRects(unpavedRangesKm)
+        let unknownRects = surfaceRects(unknownSurfaceRangesKm)
         let showsSurface = !unpavedRects.isEmpty
         let lineWidth = max(1.5, plotRect.width / 540) * (showsSurface ? 1.35 : 1)
         let lineColor = palette.elevationLine.withAlphaComponent(showsSurface ? 0.9 : 0.6)
         profileLine.lineJoinStyle = .round
         profileLine.lineWidth = lineWidth
         lineColor.setStroke()
+
+        // 노면을 알 수 없는 구간에는 선을 긋지 않는다(코스 화면 고도 그래프와 같다). 경사도 면은 그대로 칠한다.
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if !unknownRects.isEmpty {
+            let knownClip = NSBezierPath(rect: plotRect.insetBy(dx: -lineWidth * 2, dy: -lineWidth * 2))
+            unknownRects.forEach { knownClip.appendRect($0) }
+            knownClip.windingRule = .evenOdd
+            knownClip.addClip()
+        }
 
         guard showsSurface else {
             profileLine.stroke()

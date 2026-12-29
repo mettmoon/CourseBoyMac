@@ -794,6 +794,9 @@ struct CourseEditorView: View {
                 },
                 onBackgroundClick: { selectedCueIDs.removeAll() },
                 unpavedRangesKm: surfaceStatus?.analysis?.unpavedRuns.map { $0.startKm...$0.endKm } ?? [],
+                unknownSurfaceRangesKm: surfaceStatus?.analysis?.runs
+                    .filter { $0.surface == .unknown }
+                    .map { $0.startKm...$0.endKm } ?? [],
                 sectionBands: elevationSectionBands(),
                 onTapDistance: { km in
                     // 누른 지점의 섹션을 고른다. 이미 선택한 섹션을 눌렀을 때만 그래프가 지점을 고정한다.

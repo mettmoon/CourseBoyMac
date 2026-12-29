@@ -528,7 +528,10 @@ struct CourseEditorView: View {
         VStack(spacing: 0) {
             Picker("정보", selection: $inspectorTab) {
                 ForEach(CourseInspectorTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+                    Image(systemName: tab.systemImage)
+                        .accessibilityLabel(tab.title)
+                        .help(tab.title)
+                        .tag(tab)
                 }
             }
             .pickerStyle(.segmented)
@@ -2448,6 +2451,17 @@ enum CourseInspectorTab: String, CaseIterable, Identifiable {
         case .cue: "큐시트"
         case .range: "선택 구간"
         case .point: "선택 위치"
+        }
+    }
+
+    /// 탭에 제목 대신 보여 주는 SF Symbol 이름.
+    var systemImage: String {
+        switch self {
+        case .course: "map"
+        case .layer: "square.3.layers.3d"
+        case .cue: "signpost.right"
+        case .range: "selection.pin.in.out"
+        case .point: "smallcircle.filled.circle"
         }
     }
 }

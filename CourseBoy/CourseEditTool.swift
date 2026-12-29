@@ -129,6 +129,22 @@ final class CourseEditToolState {
     /// 클릭으로 도구 동작을 해도 되는지. 이동 도구가 듣는 중이면 화면 이동만 한다.
     var acceptsToolClicks: Bool { !isPanActive }
 
+    /// 스페이스를 뗐을 때의 처리. 이동 도구를 고른 채라면 끌던 드래그는 그대로 이어진다.
+    func releaseSpace() {
+        isSpaceDown = false
+        if !isPanActive { isPanning = false }
+    }
+
+    /// 스페이스 keyUp을 받지 못한 채 키가 이미 떨어져 있으면 실제 키보드 상태에 맞춘다. 맞췄으면 true.
+    /// 마우스를 누르고 있는 동안 뗀 스페이스의 keyUp은 오지 않을 수 있어 마우스 이벤트 때 확인한다.
+    @discardableResult
+    func releaseSpaceIfKeyIsUp() -> Bool {
+        guard isSpaceDown,
+              !CGEventSource.keyState(.combinedSessionState, key: CourseEditKeyMonitor.spaceKeyCode) else { return false }
+        releaseSpace()
+        return true
+    }
+
     func resetTransientKeys() {
         isOptionDown = false
         isSpaceDown = false
@@ -206,6 +222,8 @@ struct EditToolCursorHost: NSViewRepresentable {
 /// 텍스트 칸 밖을 누르면 입력을 끝내 단축키가 다시 듣게 한다.
 @MainActor
 final class CourseEditKeyMonitor {
+    /// 스페이스 바의 하드웨어 키 코드.
+    nonisolated static let spaceKeyCode: UInt16 = 49
     private var monitor: Any?
     private var mouseMonitor: Any?
     private var resignObserver: NSObjectProtocol?
@@ -215,10 +233,21 @@ final class CourseEditKeyMonitor {
 
     func start(state: CourseEditToolState, window: @escaping () -> NSWindow?) {
         stop()
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]
+        ) { event in
             MainActor.assumeIsolated {
-                if let editWindow = window(), event.window === editWindow {
+                guard let editWindow = window(), event.window === editWindow else { return event }
+                switch event.type {
+                case .leftMouseDown, .rightMouseDown:
                     Self.endTypingIfClickedOutsideText(event, in: editWindow)
+                default:
+                    // 끄는 동안 스페이스를 떼면 keyUp을 놓쳐 이동 도구에 머물 수 있다. 실제 키 상태에 맞춘다.
+                    let released = state.releaseSpaceIfKeyIsUp()
+                    // 드래그가 끝나면 고른 도구의 커서로 되돌린다.
+                    if released || (event.type == .leftMouseUp && state.usesToolCursor) {
+                        DispatchQueue.main.async { state.applyCursorUnderMouse() }
+                    }
                 }
                 return event
             }
@@ -313,14 +342,11 @@ final class CourseEditKeyMonitor {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
         // 텍스트 입력 중(필드 편집기가 first responder)이면 손대지 않는다.
         let isTyping = window.firstResponder is NSText
-        let spaceKeyCode: UInt16 = 49
 
         if event.keyCode == spaceKeyCode {
             if event.type == .keyUp {
                 guard state.isSpaceDown else { return event }
-                state.isSpaceDown = false
-                // 이동 도구를 고른 채라면 끌던 드래그는 그대로 이어진다.
-                if !state.isPanActive { state.isPanning = false }
+                state.releaseSpace()
                 return nil
             }
             guard !isTyping, modifiers.isEmpty else { return event }

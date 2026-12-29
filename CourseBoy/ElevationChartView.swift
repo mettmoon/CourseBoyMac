@@ -265,8 +265,8 @@ struct ElevationChartView: View {
                         .onContinuousHover { phase in
                             switch phase {
                             case .active(let location):
-                                // 이동 도구가 듣는 중이면 화면만 옮기므로 hover 지점을 잡지 않는다.
-                                if toolState?.isPanActive == true {
+                                // 이동·줌 도구는 화면만 다루므로 hover 지점을 잡지 않는다.
+                                if toolState?.suppressesRouteInteraction == true {
                                     if hoverInfo != nil { hoverInfo = nil }
                                 } else {
                                     updateHover(location: location, contentWidth: contentWidth)
@@ -275,9 +275,9 @@ struct ElevationChartView: View {
                                 hoverInfo = nil
                             }
                         }
-                        .onChange(of: toolState?.isPanActive) { _, isPanActive in
-                            // 마우스를 움직이지 않고 이동 도구로 바꿔도(스페이스 포함) 떠 있던 hover를 걷는다.
-                            if isPanActive == true, hoverInfo != nil { hoverInfo = nil }
+                        .onChange(of: toolState?.suppressesRouteInteraction) { _, suppressed in
+                            // 마우스를 움직이지 않고 이동·줌 도구로 바꿔도(스페이스 포함) 떠 있던 hover를 걷는다.
+                            if suppressed == true, hoverInfo != nil { hoverInfo = nil }
                         }
                         .gesture(
                             DragGesture(minimumDistance: 4)

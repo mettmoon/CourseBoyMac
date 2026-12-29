@@ -3221,8 +3221,8 @@ struct CourseEditMapView: NSViewRepresentable {
         var toolState: CourseEditToolState
         var onBladeSplit: ((Double) -> Void)?
         private var appliedTool: CourseEditTool = .selection
-        /// 마지막으로 맞춘 때 이동 도구가 듣는 중이었는지.
-        private var appliedPanActive = false
+        /// 마지막으로 맞춘 때 hover를 끄는 도구(이동·줌)였는지.
+        private var appliedHoverSuppressed = false
         var appliedMapStyle: AppliedMapStyle?
         /// 비포장 점선을 긋는지. 그으면 섹션 선을 모두 더 굵게 긋는다.
         var drawsSurface = false
@@ -3716,8 +3716,8 @@ struct CourseEditMapView: NSViewRepresentable {
 
         /// 지도 위 마우스가 경로 가까이 오면 그 지점을 잡아 고도 그래프와 함께 표시한다.
         func handleMouseMoved(in map: HoverMapView, point: CGPoint) {
-            // 이동 도구가 듣는 중이면 화면만 옮기므로 경로 위 지점을 잡지 않는다.
-            if toolState.isPanActive {
+            // 이동·줌 도구는 화면만 다루므로 경로 위 지점을 잡지 않는다.
+            if toolState.suppressesRouteInteraction {
                 clearHover(in: map)
                 return
             }
@@ -3873,10 +3873,10 @@ struct CourseEditMapView: NSViewRepresentable {
                 zoomDragGesture?.isEnabled = zoomDrags
                 if !zoomDrags { zoomDragStart = nil }
             }
-            // 이동 도구로 바뀌면(스페이스를 누른 때도) 떠 있던 hover 지점과 말풍선을 걷는다.
-            let panActive = toolState.isPanActive
-            if panActive, !appliedPanActive { clearHover(in: map) }
-            appliedPanActive = panActive
+            // 이동·줌 도구로 바뀌면(스페이스를 누른 때도) 떠 있던 hover 지점과 말풍선을 걷는다.
+            let suppressed = toolState.suppressesRouteInteraction
+            if suppressed, !appliedHoverSuppressed { clearHover(in: map) }
+            appliedHoverSuppressed = suppressed
             guard tool != appliedTool else { return }
             // 경로 도구의 사용 불가 안내는 다른 도구로 바꾸면 지운다.
             if appliedTool == .route { tooltip.hide() }
@@ -4098,9 +4098,9 @@ struct CourseEditMapView: NSViewRepresentable {
 
             // 경로 위인지 확인 (500m 이내)
             let allPts = draftAllTrackPoints()
-            // 이동 도구가 듣는 중이면 경로를 고치는 항목(RoutePoint 추가·섹션 분할·큐시트 추가)을 빼고 띄운다.
+            // 이동·줌 도구에서는 경로를 고치는 항목(RoutePoint 추가·섹션 분할·큐시트 추가)을 빼고 띄운다.
             let onRoute: (lat: Double, lon: Double, cumKm: Double)? = {
-                guard !toolState.isPanActive, !allPts.isEmpty,
+                guard !toolState.suppressesRouteInteraction, !allPts.isEmpty,
                       let ni = Geo.nearestIndex(allPts, lat: coord.latitude, lon: coord.longitude),
                       Geo.haversineKm(coord.latitude, coord.longitude,
                                       allPts[ni].lat, allPts[ni].lon) < 0.5

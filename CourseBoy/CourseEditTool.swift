@@ -93,6 +93,9 @@ final class CourseEditToolState {
     /// 이동 도구가 듣는 중인지(이동 도구를 골랐거나 스페이스를 누르고 있다). 드래그는 화면 이동만 한다.
     var isPanActive: Bool { activeTool == .pan }
 
+    /// 경로 위 hover 표시(점·말풍선)와 경로를 고치는 우클릭 항목을 끌지. 화면만 다루는 이동·줌 도구에서 끈다.
+    var suppressesRouteInteraction: Bool { isPanActive || tool == .zoom }
+
     /// 지금 지도·고도 그래프 위에 보일 커서. nil이면 기본 화살표.
     /// 경로 도구의 마커 커서는 지도에서만 보이므로 여기서는 nil이다(`mapCursor`).
     var cursor: NSCursor? {

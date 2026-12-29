@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 // MARK: - CourseImageLayer
 
-/// 코스 지도 밑에 깔아 보는 외부 이미지 한 장(대회 안내 지도, 스캔한 지도 등).
+/// 코스 지도에 깔아 보는 외부 이미지 한 장(대회 안내 지도, 스캔한 지도 등). 레이어 순서에 따라 섹션 선의 위나 아래에 놓인다.
 /// 땅 위의 자리(가운데 좌표·가로 길이·회전)에 붙어 있어 지도를 확대하면 함께 커진다.
 /// 이미지 파일은 복사하지 않고 경로와 북마크만 CSB에 저장한다.
 struct CourseImageLayer: Identifiable, Equatable, Sendable {

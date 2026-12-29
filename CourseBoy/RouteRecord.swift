@@ -16,10 +16,10 @@ final class RouteRecord {
     var statusRaw: String = Status.ready.rawValue
     var errorMessage: String?
 
-    /// 상세화면에서 선택한 CoursePoint 최소 카테고리 필터. nil = 전체.
+    /// CoursePoint 최소 카테고리 필터. nil = 전체. 지금은 고르는 화면이 없어 새로 가져온 경로는 늘 nil이다.
     var minCategory: String?
     var trackPointCount: Int = 0
-    /// 현재 `minCategory` 기준 CoursePoint 수 캐시 (리스트 행 표시용). 완료·필터 변경 시 갱신.
+    /// 가져오기가 끝났을 때 센 CoursePoint 수(카테고리 필터 없이 전체). 그 뒤로는 갱신하지 않는다.
     var coursePointCount: Int = 0
 
     /// 다운로드한 원본 라우트 TCX. CoursePoint/내보낼 TCX 재현의 원천.

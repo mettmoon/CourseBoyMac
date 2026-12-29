@@ -297,7 +297,7 @@ func formatDistanceTick(_ km: Double) -> String {
 struct ChartRangeSelection: Equatable, Sendable {
     var startKm: Double
     var endKm: Double
-    /// 사용자가 드래그를 끝냈는지 여부. 드래그 중에는 false.
+    /// 사용자가 아직 드래그하는 중인지 여부. 드래그를 끝내면 false가 된다.
     var isDragging: Bool
 
     var lowerKm: Double { min(startKm, endKm) }

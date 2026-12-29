@@ -142,7 +142,7 @@ struct CourseShareOptions: Codable, Equatable, Sendable {
     var mapBackground: CourseShareMapBackground = .appleLight
     var solidBackgroundColor: CourseShareColor = .warmGray
     var routeLineWidth: Double = 6
-    /// 지도 코스 선을 칠하는 방식. nil이면 코스 화면 섹션 목록에서 섹션마다 고른 방식을 따른다.
+    /// 지도 코스 선을 칠하는 방식. nil이면 코스 화면 레이어 목록에서 섹션마다 고른 방식을 따른다.
     var routeColorMode: RouteColorMode?
     /// 지도 코스 선의 비포장 구간에 흰 점선을 긋는다. 노면 정보가 있을 때만 쓴다.
     var showsMapSurface: Bool = false

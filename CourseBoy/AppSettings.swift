@@ -40,7 +40,7 @@ enum AppSettings {
     }
 }
 
-/// 최소 Keychain 래퍼 (generic password, data-protection keychain).
+/// 최소 Keychain 래퍼 (generic password, 파일 기반 레거시 키체인).
 enum Keychain {
     private static let currentService = "dev.peter.CourseBoy"
     private static let legacyService = "dev.peter.StravaTCX"

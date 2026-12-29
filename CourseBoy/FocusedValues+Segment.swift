@@ -13,7 +13,7 @@ extension FocusedValues {
     @Entry var addRouteAction: (() -> Void)? = nil
 }
 
-/// Commands 블록에서 modelContext·coordinator 에 접근할 수 없으므로,
+/// Commands 블록에서는 창의 상태와 RouteListViewModel 에 접근할 수 없으므로,
 /// 워크스페이스 윈도우가 액션 클로저를 묶어서 FocusedValue 로 주입한다.
 struct RouteCommandHandler {
     var export: () -> Void

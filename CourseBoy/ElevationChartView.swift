@@ -368,7 +368,7 @@ struct ElevationChartView: View {
 
     // MARK: - 상단 툴바
 
-    /// 고도표 바로 위의 얇은 컨트롤 영역(축소/확대/커스텀).
+    /// 고도표 바로 위의 얇은 컨트롤 영역(구간 선택 해제/큐시트 표시/축소/확대/커스텀).
     private var chartToolbar: some View {
         HStack(spacing: 4) {
             // 드래그 중에는 숨겨, 클릭에 가까운 짧은 드래그에서 버튼이 깜빡이지 않게 한다.
@@ -1106,7 +1106,7 @@ struct ElevationChartView: View {
         return Double(clampedX / contentWidth) * totalKm
     }
 
-    /// 구간 드래그 선택을 받을지. 블레이드·줌 도구이거나 스페이스로 화면을 옮기는 중이면 받지 않는다.
+    /// 구간 드래그 선택을 받을지. 선택·경로 도구일 때만 받고, 그때도 화면을 옮기는 중이면 받지 않는다.
     private var acceptsRangeDrag: Bool {
         guard let toolState else { return true }
         guard !toolState.isPanActive, panStartOffsetX == nil else { return false }

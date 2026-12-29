@@ -305,7 +305,7 @@ final class HoverMapView: MKMapView {
     }
 }
 
-/// 경로 위 지점의 방향·거리·고도·경사를 지도 위에 띄우는 말풍선. 보기·편집 지도가 함께 쓴다.
+/// 경로 위 지점의 방향·거리·고도·경사를 지도 위에 띄우는 말풍선. 경로·세그먼트 지도와 코스 지도가 함께 쓴다.
 final class RouteHoverTooltip {
     private weak var bubble: NSVisualEffectView?
     private weak var label: NSTextField?
@@ -434,7 +434,7 @@ struct RouteMapView: View {
     var zoomResetToken: Int = 0
     /// `trackPoints` 기준의 노면 분석. 있으면 노면 표시를 켰을 때 비포장 구간에 점선을 긋는다.
     var surfaceAnalysis: CourseSurfaceAnalysis? = nil
-    /// 지도 메뉴에서 경로 색을 고를 수 있게 할지. 코스 화면은 섹션 목록에서 고르므로 끈다.
+    /// 지도 메뉴에서 경로 색을 고를 수 있게 할지. 지금은 끄는 화면이 없다.
     var showsRouteColorMenu: Bool = true
     /// `sectionTrackPoints`와 같은 순서의 섹션 선 불투명도(0.1...1). 비어 있으면 모두 불투명하다.
     var sectionOpacities: [Double] = []
@@ -737,7 +737,7 @@ private struct RouteMapRepresentable: NSViewRepresentable {
             var polylines: [MKPolyline] = []
             var directionPolylines: [RouteDirectionPolyline] = []
             var fitRect = MKMapRect.null
-            // 섹션 순서대로 추가하므로 뒤쪽 섹션일수록 위에 그려진다(코스 화면과 같은 z-순서).
+            // 섹션 순서대로 추가하므로 뒤쪽 섹션일수록 위에 그려진다.
             for (index, points) in drawableTracks.enumerated() {
                 let coords = points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                 let direction = RouteDirectionPolyline.make(coords)

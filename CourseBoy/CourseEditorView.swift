@@ -98,7 +98,7 @@ struct CourseEditorView: View {
     @State private var zoomResetToken = 0
     /// 지도의 전체 보기 버튼을 누를 때마다 올린다. 고도 그래프의 확대 상태는 건드리지 않고 지도만 맞춘다.
     @State private var mapFitToken = 0
-    /// 지도·고도 그래프 클릭이 하는 일(선택·블레이드·줌·경로)과 option·스페이스 키 상태.
+    /// 지도·고도 그래프 클릭이 하는 일(선택·블레이드·줌·이동·경로)과 option·스페이스 키 상태.
     @State private var toolState = CourseEditToolState()
     @State private var keyMonitor = CourseEditKeyMonitor()
 
@@ -184,7 +184,7 @@ struct CourseEditorView: View {
         }
     }
 
-    /// 코스 누적 거리의 기준이 달라지는 변경(섹션 순서·길이·가림)을 알아채는 키.
+    /// 코스 누적 거리의 기준이 달라지는 변경(섹션 순서·길이·코스 포함 여부)을 알아채는 키.
     private struct SectionLayoutKey: Equatable {
         var ids: [UUID]
         var distancesKm: [Double]
@@ -201,7 +201,7 @@ struct CourseEditorView: View {
 
     var body: some View {
         // 좌(사이드바)·우(인스펙터)를 같은 단계에 두어 둘 다 창 전체 높이 패널로 접히게 한다.
-        // 상단 도구는 창 툴바가 맡고, 가운데 컬럼에는 지도와 고도표만 남긴다.
+        // 창 툴바는 실행 취소·공유·3D만 맡고, 가운데 컬럼에는 지도·편집 도구 막대·고도표를 둔다.
         NavigationSplitView {
             CourseEditorCuesheetSidebar(
                 draft: draft,
@@ -221,7 +221,7 @@ struct CourseEditorView: View {
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
-            // 편집 도구와 장소 검색은 지도에 딸린 것이라 가운데 컬럼의 툴바 구역에 둔다.
+            // 실행 취소·공유·3D 버튼은 가운데 컬럼의 툴바 구역에 둔다.
             // 그래야 좌우 패널을 접고 펴도 자리가 패널을 따라 옮겨 다니지 않는다.
             detailPane
                 .toolbar { editorToolbar }
@@ -255,7 +255,7 @@ struct CourseEditorView: View {
             if km != nil { inspectorTab = .point }
         }
         .onChange(of: draft.allCourseCuePoints.map(\.id)) { _, ids in
-            // 지워졌거나 가린 섹션으로 들어간 큐는 선택에서 뺀다.
+            // 지워졌거나 코스에서 뺀 섹션으로 들어간 큐는 선택에서 뺀다.
             let validIDs = Set(ids)
             let validSelection = selectedCueIDs.intersection(validIDs)
             if selectedCueIDs != validSelection {
@@ -815,7 +815,7 @@ struct CourseEditorView: View {
         }
     }
 
-    /// 새로 그린 구간(OSRM 경로·직선 구간)처럼 고도가 없는 leg에 DEM 고도를 채운다.
+    /// 새로 그린 구간(찾은 경로·직선 구간)처럼 고도가 없는 leg에 DEM 고도를 채운다.
     /// 파일을 열 때부터 고도가 없던 leg는 채우지 않는다.
     /// 조회 한도에 걸리면 간격을 늘려 가며 다시 시도한다.
     private func fillMissingElevations() async {
@@ -858,7 +858,7 @@ struct CourseEditorView: View {
     }
 
     /// 고도를 `source`에서 다시 받아 덮어쓴다.
-    /// `sectionID`를 주면 그 섹션만, 없으면 코스 전체(가린 섹션 포함)를 새로 받는다.
+    /// `sectionID`를 주면 그 섹션만, 없으면 모든 섹션(코스에서 뺐거나 가린 섹션 포함)을 새로 받는다.
     private func refreshElevations(from source: ElevationSource, sectionID: UUID? = nil) {
         elevationRefreshTask?.cancel()
         elevationRefreshTask = Task { await runElevationRefresh(from: source, sectionID: sectionID) }
@@ -1193,7 +1193,7 @@ struct CourseEditorView: View {
 
     // MARK: - 카카오 검색
 
-    /// 툴바 엔터/버튼 → 현재 맵 visible rect로 즉시 검색
+    /// 지도 위 검색 칸에서 엔터를 치면 현재 맵 visible rect로 즉시 검색한다.
     private func triggerSearch() {
         searchResults = []
         searchError = nil
@@ -1480,7 +1480,7 @@ private struct CourseEditorCuesheetSidebar: View {
                         .font(.caption)
                 }
                 // macOS에서는 내용 크기만 차지해 사이드바 전체가 세로 가운데로 내려가므로,
-                // 남는 높이를 채워 섹션 목록이 큐시트가 있을 때처럼 위에 붙게 한다.
+                // 남는 높이를 채워 레이어 목록이 큐시트가 있을 때처럼 위에 붙게 한다.
                 .frame(maxHeight: .infinity)
             } else {
                 // 두 개를 고르면 그 사이가 구간으로 선택된다.
@@ -1937,7 +1937,7 @@ private struct CourseEditorCuesheetSidebar: View {
     }
 
     /// 코스 파일과 이미지를 레이어로 넣는다.
-    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 파일 하나에 섹션이 여러 개면 고르게 한다.
+    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 코스 파일이 하나뿐이고 섹션이 여러 개면 넣을 섹션과 코스 포함 여부를 묻는다.
     /// 넣은 이미지는 바로 지도에서 맞출 수 있게 고른다.
     /// - `layerIndex`가 없으면(파일 추가 메뉴) 이미지는 맨 위 이미지 위에, 섹션은 고른 섹션 뒤에 넣는다.
     /// - 있으면(레이어 목록에 끌어다 놓기) 그 자리에 파일 순서대로 넣는다.
@@ -2306,7 +2306,7 @@ private struct CuesheetLayerHeader: View {
 private struct CuePointEditSheet: View {
     var cue: CourseCuePoint
     var trackPoints: [TrackPoint]
-    /// 섹션이 여럿이면 거리가 코스가 아니라 큐가 속한 섹션의 시작부터임을 밝힌다.
+    /// 코스에 넣은 섹션이 여럿이면 거리가 코스가 아니라 큐가 속한 섹션의 시작부터임을 밝힌다.
     var measuresFromSectionStart: Bool
     var onSave: (CourseCuePoint) -> Void
     var onCancel: () -> Void
@@ -3194,7 +3194,7 @@ struct CourseEditMapView: NSViewRepresentable {
     var referenceUnpavedRuns: [UUID: [CourseSurfaceAnalysis.Run]]? = nil
     /// 큐시트 핀을 지도에 그릴지.
     var showsCues: Bool = true
-    /// 코스 선 밑에 깔아 보는 외부 이미지들.
+    /// 지도에 까는 이미지 레이어들. 섹션 선과의 위아래는 레이어 목록 순서를 따른다.
     var imageLayers: [CourseImageLayer] = []
     /// 지도에서 직접 조절하는 이미지 레이어. nil이면 조절하지 않는다.
     var selectedImageLayerID: UUID? = nil
@@ -3354,7 +3354,7 @@ struct CourseEditMapView: NSViewRepresentable {
         weak var mapView: MKMapView?
         let imageManipulator = CourseImageLayerManipulator()
         private var unpavedOverlay: CourseUnpavedMultiPolyline?
-        /// 보이는 섹션마다 하나씩 얹는 진행 방향 화살표.
+        /// 코스에 넣은 섹션마다 하나씩 얹는 진행 방향 화살표.
         private var directionPolylines: [RouteDirectionPolyline] = []
         private var appliedUnpavedRuns: [CourseSurfaceAnalysis.Run]?
         /// 코스에서 뺀 섹션의 비포장 점선(섹션 ID별). 그 섹션 선 바로 위에 둔다.
@@ -3385,7 +3385,7 @@ struct CourseEditMapView: NSViewRepresentable {
         private let tooltip = RouteHoverTooltip()
         /// 지도 위 마우스로 hover 중이면 true. 이때는 말풍선을 마우스 옆에 둔다.
         private var mapMouseHoverActive = false
-        /// 보이는 모든 섹션을 이은 코스 트랙(km는 코스 전체 기준)과 섹션 경계 인덱스.
+        /// 코스에 넣은 모든 섹션을 이은 코스 트랙(km는 코스 전체 기준)과 섹션 경계 인덱스.
         /// 마우스가 움직일 때마다 다시 만들지 않도록 경로가 바뀔 때만 갱신한다.
         private var courseTrackPoints: [TrackPoint] = []
         private var courseSectionBreaks: Set<Int> = []
@@ -3511,7 +3511,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 directionSectionIDs.append(section.id)
             }
             map.addOverlays(directionPolylines, level: .aboveRoads)
-            // 큐는 가리지 않은 모든 섹션의 것을 보여 준다.
+            // 큐는 코스에 넣은 모든 섹션의 것을 보여 준다.
             if showsCues {
                 for cue in draft.allCourseCuePoints where cue.lat != 0 || cue.lon != 0 {
                     map.addAnnotation(CuePointAnnotation(cue: cue))
@@ -3550,7 +3550,6 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 스페이스 화면 이동, 줌 드래그가 먼저다.
         // MARK: 레이어 순서
 
         /// 이미지와 섹션 선(그 섹션의 테두리·진행 화살표 포함)을 레이어 목록 순서대로 쌓는다.
@@ -3599,6 +3598,7 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
+        /// 이미지 위에서 눌렀어도 지도에 넘겨야 하는 경우. RoutePoint 끌기, 화면 이동(이동 도구·스페이스), 줌 드래그가 먼저다.
         func leavesImageDragToMap(at point: CGPoint) -> Bool {
             guard let map = mapView else { return false }
             if toolState.isPanActive || toolState.tool == .zoom { return true }
@@ -3610,7 +3610,7 @@ struct CourseEditMapView: NSViewRepresentable {
             distanceMarkers.update(in: mapView)
         }
 
-        // MARK: 검색 결과 어노테이션
+        // MARK: 비포장 표시
 
         /// 비포장 구간의 흰 점선을 코스 선 위에 긋는다. 노면 표시를 껐으면(runs가 nil) 걷어 낸다.
         /// 섹션이 바뀌는 곳에서는 점선을 끊는다.
@@ -3658,6 +3658,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 map.addOverlay(overlay, level: .aboveRoads)
             }
         }
+
+        // MARK: 검색 결과 어노테이션
 
         func updateSearchAnnotations(map: MKMapView, results: [KakaoLocalResult]) {
             let sig = results.map(\.id).joined(separator: ",")
@@ -3984,7 +3986,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 toolState.registerCursorHost(hover)
                 hover.setToolCursor(cursor)
             }
-            // 줌 모드의 드래그는 영역 확대에 쓰므로 지도를 끌어 옮기지 않는다. 스페이스를 누르면 다시 옮긴다.
+            // 줌 모드의 드래그는 확대·축소에 쓰므로 지도를 끌어 옮기지 않는다. 스페이스를 누르면 다시 옮긴다.
             let zoomDrags = tool == .zoom && !toolState.isPanActive
             if map.isScrollEnabled == zoomDrags { map.isScrollEnabled = !zoomDrags }
             if zoomDragGesture?.isEnabled != zoomDrags {
@@ -4094,7 +4096,7 @@ struct CourseEditMapView: NSViewRepresentable {
             guard let map = mapView else { return }
             // 다른 앱에서 넘어오며 누른 클릭은 창 전환용이므로 지도를 편집하지 않는다.
             if (gesture as? ActivationAwareClickGestureRecognizer)?.isActivationClick == true { return }
-            // 스페이스를 누르고 있으면 화면 이동만 한다.
+            // 이동 도구를 골랐거나 스페이스를 누르고 있으면 화면 이동만 한다.
             guard toolState.acceptsToolClicks else { return }
             let pt = gesture.location(in: map)
 
@@ -4122,8 +4124,8 @@ struct CourseEditMapView: NSViewRepresentable {
             }
         }
 
-        /// 선택 모드: 큐·검색 결과 위 클릭은 그쪽에 맡기고, 경로 위 클릭은 그 섹션을 고르고 지점을 고정한다.
-        /// 빈 곳을 클릭하면 큐 선택만 푼다(경로를 만들지 않는다).
+        /// 선택 모드: 큐·검색 결과 위 클릭은 그쪽에 맡기고, 경로 위 클릭은 그 섹션을 고른다(이미 고른 섹션이면 지점을 고정한다).
+        /// 빈 곳을 클릭하면 큐·구간·고정 지점·레이어 선택을 모두 푼다(경로를 만들지 않는다).
         private func handleSelectionClick(at pt: CGPoint, in map: MKMapView) {
             let hitRadius: CGFloat = 20
 
@@ -4142,8 +4144,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 if abs(annPt.x - pt.x) < hitRadius && abs(annPt.y - pt.y) < hitRadius { return }
             }
 
-            // 경로(트랙) 위 클릭 → 그 섹션을 고르고 지점을 고정한다 (RoutePoint 추가하지 않음).
-            // 선택하지 않은 섹션의 경로도 누를 수 있게 보이는 모든 섹션에서 찾는다.
+            // 경로(트랙) 위 클릭 → 그 섹션을 고르고, 이미 고른 섹션이면 지점을 고정한다 (RoutePoint 추가하지 않음).
+            // 선택하지 않은 섹션의 경로도 누를 수 있게 코스에 넣은 모든 섹션에서 찾는다.
             if let onSelectRoute, let courseKm = courseDistanceKm(at: pt, in: map) {
                 onSelectRoute(courseKm)
                 return
@@ -4722,7 +4724,7 @@ struct CourseEditMapView: NSViewRepresentable {
             return polyline.color.withAlphaComponent(polyline.color.alphaComponent * opacity)
         }
 
-        /// 고른 섹션은 흰색으로 조금 굵게, 나머지는 섹션 색에 맞춘 어두운 색으로 두른다.
+        /// 고른 섹션은 흰색으로 훨씬 굵게(한쪽 5pt), 나머지는 섹션 색에 맞춘 어두운 색으로 두른다.
         private func applyStyle(to renderer: RouteCasingRenderer, for casing: RouteCasingPolyline) {
             let isSelected = casing.sectionID != nil && casing.sectionID == draft.highlightedSectionID
             let opacity = casing.sectionID.flatMap { sectionOpacities[$0] } ?? 1

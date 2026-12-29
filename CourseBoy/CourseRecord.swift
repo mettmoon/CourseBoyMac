@@ -24,7 +24,7 @@ struct CourseCuePoint: Codable, Identifiable, Sendable, Equatable {
     /// TCX CoursePoint PointType 값 (e.g. "Straight", "Left", "Right", "Summit" …)
     var pointType: String = "Straight"
     var notes: String = ""
-    /// 코스 시작 기준 누적 거리 (미터). 저장 시 재계산된다.
+    /// 속한 섹션 시작 기준 누적 거리 (미터). 코스 전체 기준 거리는 `CourseRecord.cuePoints`가 앞 섹션 길이를 더해 만든다.
     var distanceMeters: Double = 0
     init(id: UUID = UUID(), lat: Double, lon: Double, name: String = "", pointType: String = "Straight",
          notes: String = "", distanceMeters: Double = 0) {
@@ -151,7 +151,7 @@ struct TrackPointCodable: Codable, Sendable, Equatable {
 // MARK: - CourseSection
 
 /// 두 RoutePoint 사이를 잇는 실제 경로 형상.
-/// `straight`는 섹션 합치기에서 경로를 찾지 않고 이을 때만 생성하며 OSRM 재계산 대상이 아니다.
+/// `straight`는 섹션 합치기에서 경로를 찾지 않고 이을 때 생긴다. 경유지를 옮기거나 지워도 경로 엔진으로 다시 구하지 않고 직선으로 둔다.
 struct CourseLeg: Codable, Identifiable, Sendable, Equatable {
     enum Kind: String, Codable, Sendable {
         case routed
@@ -362,19 +362,19 @@ final class CourseRecord: ObservableObject, Identifiable {
     @Published var title: String = ""
     @Published var createdAt: Date = Date()
 
-    /// 순서가 곧 코스 진행 순서이자 레이어 순서다(뒤쪽 섹션일수록 맵에서 위에 그려진다). 빈 코스도 편집을 위해 빈 섹션 하나를 유지한다.
+    /// 순서가 곧 코스 진행 순서다. 섹션끼리의 레이어 순서도 이를 따른다(앞쪽 섹션일수록 맵에서 위에 그려진다. 이미지와 섞인 순서는 `layerOrder`). 빈 코스도 편집을 위해 빈 섹션 하나를 유지한다.
     @Published var sections: [CourseSection] = [CourseSection()]
 
     /// "코스로 만들기" 출처 RouteRecord.routeID. 직접 생성이면 nil.
     @Published var sourceRouteID: String?
 
-    /// TCX 파일 열기로 생성된 경우 원본 파일 경로. 직접 생성/Strava 경로 기반이면 nil.
+    /// TCX·GPX 가져오기로 만든 경우 원본 파일 경로. 직접 만들었거나 파일을 문서로 바로 열었거나 Strava 경로에서 만들었으면 nil.
     @Published var sourceFilePath: String?
 
     /// "코스 만들기"에서 선택한 Strava 구간 정보. CSB 저장 및 클립보드 복사에 사용한다.
     @Published var segmentSnapshots: [CourseSegmentSnapshot] = []
 
-    /// 지도 밑에 깔아 보는 외부 이미지들. 앞쪽일수록 위에 그린다. CSB에는 파일 경로와 배치만 저장한다.
+    /// 지도에 깔아 보는 외부 이미지들. 앞쪽일수록 위에 그린다(섹션과 섞인 순서는 `layerOrder`). CSB에는 파일 경로·북마크와 배치만 저장한다.
     @Published var imageLayers: [CourseImageLayer] = []
 
     /// 섹션과 이미지를 섞은 레이어 목록의 순서(id). 앞쪽일수록 지도에서 위에 그린다.

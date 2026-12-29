@@ -108,7 +108,7 @@ struct MapFitButton: View {
 /// 지도 우상단에 띄우는 스타일 전환 메뉴. 부모 ZStack 위에 overlay로 사용한다.
 struct MapStylePicker: View {
     @Binding var selection: MapStyleOption
-    /// 있으면 '경로 색' 섹션을 보여준다. 섹션 목록이 없는 경로·세그먼트 화면에서 쓴다.
+    /// 있으면 '경로 색' 섹션을 보여준다. 레이어 목록이 없는 경로·세그먼트 화면에서 쓴다.
     var routeColor: Binding<RouteColorMode>? = nil
 
     var body: some View {

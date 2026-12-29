@@ -17,7 +17,7 @@ final class CourseEditorDraft {
     var selectedSectionID: UUID {
         didSet { isSectionSelectionCleared = false }
     }
-    /// 레이어 목록에서 고른 섹션을 다시 눌러 선택을 푼 상태. 목록·지도의 선택 표시를 끄고, 다시 고를 때까지 지도에서 경로를 고치지 못하게 한다.
+    /// 레이어 선택을 모두 푼 상태(고른 섹션 다시 누르기, ESC, 지도·목록의 빈 곳 클릭 등). 목록·지도의 선택 표시를 끄고, 다시 고를 때까지 지도에서 경로를 고치지 못하게 한다.
     var isSectionSelectionCleared = false
     /// 지도에서 선택 표시(흰 테두리·맨 위)를 할 섹션. 선택을 풀었으면 없다.
     var highlightedSectionID: UUID? { isSectionSelectionCleared ? nil : selectedSectionID }
@@ -812,7 +812,7 @@ final class CourseEditorDraft {
 
     // MARK: - 코스 전체 기준 값
 
-    /// 코스 전체(가리지 않은 섹션) 기준으로 미리 계산해 둔 값. `sections`가 바뀌면 버린다.
+    /// 코스 전체(코스에 넣은 섹션) 기준으로 미리 계산해 둔 값. `sections`가 바뀌면 버린다.
     /// 화면이 다시 그려질 때마다(마우스가 움직일 때마다) 읽히므로 매번 만들지 않는다.
     private struct Derived {
         var distancesKm: [Double] = []
@@ -948,7 +948,7 @@ final class CourseEditorDraft {
 
     // MARK: - 고도 채우기
 
-    /// 이번에 새로 그린 leg 가운데 고도가 하나라도 빠진 것. OSRM 경로·직선 구간이 여기에 걸린다.
+    /// 이번에 새로 그린 leg 가운데 고도가 하나라도 빠진 것. 고도 없이 오는 경로(OSRM·오프라인 지도)와 직선 구간이 여기에 걸린다.
     /// 파일을 열 때부터 고도가 없던 leg는 채우지 않는다(섹션의 고도 새로고침으로 채운다).
     var legsMissingElevation: [CourseLeg] {
         guard !legIDsAwaitingElevation.isEmpty else { return [] }

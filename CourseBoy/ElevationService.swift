@@ -39,7 +39,7 @@ enum ElevationSource: Identifiable, Equatable, Sendable {
 
 /// 고도가 없는 트랙포인트에 수치표고모델(DEM) 고도를 채운다.
 ///
-/// OSRM 경로 응답에는 고도가 없어서 코스 그리기로 만든 구간은 고도 그래프가 비어 있다.
+/// OSRM·오프라인 지도 경로와 직선 구간에는 고도가 없어서 코스 그리기로 만든 그런 구간은 고도 그래프가 비어 있다.
 /// Open-Meteo Elevation API(Copernicus DEM GLO-90, 약 90m 해상도)로 일정 간격의 표본점만
 /// 조회하고, 나머지 점은 거리 비례로 보간한다. 조회 결과는 약 11m 격자 단위로 메모리에 둔다.
 actor ElevationService {

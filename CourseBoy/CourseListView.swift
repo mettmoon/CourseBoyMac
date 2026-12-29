@@ -1,7 +1,7 @@
 import SwiftUI
 import CourseBoyKit
 
-// MARK: - CourseRow (사이드바 행)
+// MARK: - CourseRow (코스 한 줄 요약. 지금은 쓰는 곳이 없다)
 
 struct CourseRow: View {
     let course: CourseRecord

@@ -39,7 +39,7 @@ actor CachingSegmentRepository: SegmentRepository {
 
     /// 라이브러리 화면용 전량 조회.
     /// 반환 결과 자체는 필요하지만 이걸 모두 메모리 캐시에 올리면 캐시가 파일 수만큼 무한 증가한다.
-    /// 그래서 이미 캐시에 있는 것만 갱신하고, 나머지는 반환값으로만 흘려보낸다.
+    /// 그래서 이미 캐시에 있는 것은 그대로 쓰고, 나머지는 디스크에서 읽어 반환값으로만 흘려보낸다.
     func fetchAll() async throws -> [SegmentInfo] {
         var result: [String: SegmentInfo] = memoryCache
         let fm = FileManager.default

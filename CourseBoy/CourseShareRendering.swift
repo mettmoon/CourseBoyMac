@@ -390,7 +390,7 @@ private enum CourseShareMapRenderer {
         }
     }
 
-    /// 코스 화면 지도와 같은 규칙으로 코스 선을 칠한다. 섹션 순서대로 그려 뒤쪽 섹션이 위에 온다.
+    /// 코스 화면 지도와 같은 색 규칙(섹션마다 경사도·단일색상)으로 코스 선을 칠한다. 겹치는 순서는 섹션 순서대로라 뒤쪽 섹션이 위에 온다.
     /// `colorMode`가 nil이면 섹션마다 고른 방식으로 칠한다.
     private static func drawRoute(
         snapshot: CourseShareSnapshot,

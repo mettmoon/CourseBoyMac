@@ -33,7 +33,7 @@ struct RouteLineStyleButton: View {
     /// nil이면 색을 고를 수 없고(경사도 방식) 투명도만 바꾼다.
     var color: Binding<Color>?
     @Binding var opacity: Double
-    /// 색 줄 위에 붙이는 설명. 예: "섹션 선 색 (저장되지 않음)".
+    /// 색 줄 위에 붙이는 설명. 예: "섹션 선 색".
     var colorCaption: String = "선 색"
     /// 색을 고를 수 없을 때 대신 보여 줄 설명.
     var lockedCaption: String = ""
@@ -380,7 +380,7 @@ struct CourseImageLayerRow: View {
     }
 }
 
-/// 이미지 레이어를 지도에서 조절하는 동안 지도 위에 띄우는 안내. 보기·편집 지도가 함께 쓴다.
+/// 이미지 레이어를 지도에서 조절하는 동안 지도 위에 띄우는 안내. 코스 지도와 경로 지도(RouteMapView)가 함께 쓴다.
 struct CourseImageAdjustBanner: View {
     var layer: CourseImageLayer
     var onDone: () -> Void

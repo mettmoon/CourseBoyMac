@@ -14,7 +14,7 @@ struct CourseExportOptions {
     var simplification = CourseExportSimplification()
 }
 
-/// 저장된 TCX 산출물을 사용자 선택 폴더에 파일로 내보낸다.
+/// TCX·GPX 데이터를 파일로 내보낸다. 경로 화면의 TCX 산출물은 고른 폴더에, 코스는 저장 패널로 고른 위치에 쓴다.
 enum Exporter {
     @MainActor
     @discardableResult

@@ -182,9 +182,18 @@ final class HoverMapView: MKMapView {
 
     /// 마우스가 지도 자체 위에 있는지. 지도 위에 띄운 다른 UI(장소 검색 칸, 버튼 등) 위에 있으면 false다.
     /// 추적 영역과 cursorUpdate는 위에 겹친 뷰를 가리지 않고 지도에 오므로, 도구 커서를 쓰기 전에 확인한다.
+    /// 나침반처럼 지도 안에 넣은 MapKit 컨트롤도 지도의 하위 뷰지만 누르는 버튼이므로 겹친 UI로 본다.
     var isPointerOnMap: Bool {
         guard let window else { return false }
-        return viewUnderPointer(in: window)?.isDescendant(of: self) ?? false
+        var view = viewUnderPointer(in: window)
+        while let current = view {
+            if current === self { return true }
+            if current is MKCompassButton || current is MKZoomControl || current is MKPitchControl {
+                return false
+            }
+            view = current.superview
+        }
+        return false
     }
 
     private func viewUnderPointer(in window: NSWindow) -> NSView? {

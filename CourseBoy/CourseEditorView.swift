@@ -4123,26 +4123,34 @@ struct CourseEditMapView: NSViewRepresentable {
                 }
             }
 
-            // 경로 위인지 확인 (500m 이내)
-            let allPts = draftAllTrackPoints()
             // 이동·줌 도구에서는 경로를 고치는 항목(RoutePoint 추가·섹션 분할·큐시트 추가)을 빼고 띄운다.
-            let onRoute: (lat: Double, lon: Double, cumKm: Double)? = {
-                guard !toolState.suppressesRouteInteraction, !allPts.isEmpty,
-                      let ni = Geo.nearestIndex(allPts, lat: coord.latitude, lon: coord.longitude),
-                      Geo.haversineKm(coord.latitude, coord.longitude,
-                                      allPts[ni].lat, allPts[ni].lon) < 0.5
-                else { return nil }
-                return (allPts[ni].lat, allPts[ni].lon, allPts[ni].cumKm)
-            }()
+            let onRoute = toolState.suppressesRouteInteraction ? nil : nearestRoutePoint(at: pt, in: map)
 
             showContextMenu(coord: coord, onRoute: onRoute, in: map)
         }
 
-        private func draftAllTrackPoints() -> [TrackPoint] {
-            // CourseEditorDraft.allTrackPoints 가 trackSegments 시그니처로 캐시한다.
-            // 여기서 별도 계산하면 매 hover/click 마다 5k+ 포인트를 재순회하게 되므로
-            // draft 캐시를 그대로 활용한다. 가렸거나 선택을 푼 섹션에는 스냅하지 않는다.
-            draft.isSelectedSectionEditLocked ? [] : draft.allTrackPoints
+        /// 우클릭한 자리에 걸린 경로 위 지점과 그 섹션. 경로 hover와 같은 화면 거리 안일 때만 잡는다.
+        /// 선택한 섹션이 아니어도, 선택을 풀었어도 찾는다. 가린 섹션에는 스냅하지 않는다.
+        /// 거리가 같으면 선택한 섹션을 고른다.
+        private func nearestRoutePoint(at point: CGPoint, in map: MKMapView) -> CueMenuInfo? {
+            let selectedID = draft.highlightedSectionID
+            let candidates = draft.sections.filter { !$0.isHidden }
+                .sorted { ($0.id == selectedID ? 0 : 1) < ($1.id == selectedID ? 0 : 1) }
+            var best: (info: CueMenuInfo, distance: CGFloat)?
+            for section in candidates {
+                let points = section.trackPoints
+                guard let projection = nearestProjectionOnMap(map, pts: points, to: point),
+                      projection.screenDistance <= Self.hoverHitThreshold,
+                      projection.screenDistance < (best?.distance ?? .infinity),
+                      let info = routeHoverInfo(
+                          trackPoints: points,
+                          segmentStartIndex: projection.segmentStartIndex,
+                          fraction: projection.fraction
+                      ) else { continue }
+                best = (CueMenuInfo(sectionID: section.id, snapLat: info.lat,
+                                    snapLon: info.lon, cumKm: info.distanceKm), projection.screenDistance)
+            }
+            return best?.info
         }
 
         private func showDeleteMenu(for ann: RoutePointAnnotation, in map: MKMapView) {
@@ -4156,37 +4164,34 @@ struct CourseEditMapView: NSViewRepresentable {
         }
 
         private func showContextMenu(coord: CLLocationCoordinate2D,
-                                     onRoute: (lat: Double, lon: Double, cumKm: Double)?,
+                                     onRoute: CueMenuInfo?,
                                      in map: MKMapView) {
             let menu = NSMenu()
 
             // 경로 위일 때만 큐시트 추가
             if let snap = onRoute {
-                // 경유지 추가는 경로 도구에서만 한다.
-                if toolState.tool == .route {
+                // 경유지 추가는 경로 도구에서, 선택한 섹션의 경로 위에서만 한다.
+                if toolState.tool == .route, snap.sectionID == draft.highlightedSectionID {
                     let insertItem = NSMenuItem(title: "여기에 RoutePoint 추가",
                                                 action: #selector(insertRoutePointFromMenu(_:)), keyEquivalent: "")
                     insertItem.target = self
-                    insertItem.representedObject = CueMenuInfo(
-                        snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm
-                    )
+                    insertItem.representedObject = snap
                     menu.addItem(insertItem)
                 }
 
+                // 분할·큐시트는 섹션을 선택했는지와 상관없이 우클릭한 경로의 섹션에 한다.
                 let splitItem = NSMenuItem(title: "여기서 섹션 분할",
                                            action: #selector(splitSectionFromMenu(_:)), keyEquivalent: "")
                 splitItem.target = self
-                splitItem.representedObject = CueMenuInfo(
-                    snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm
-                )
+                splitItem.representedObject = snap
                 menu.addItem(splitItem)
 
                 // 큐시트는 코스에 넣은 섹션에만 더한다.
-                if draft.isSelectedSectionInCourse {
+                if draft.sections.first(where: { $0.id == snap.sectionID })?.isCourse == true {
                     let cueItem = NSMenuItem(title: "큐시트 추가하기",
                                              action: #selector(addCueFromMenu(_:)), keyEquivalent: "")
                     cueItem.target = self
-                    cueItem.representedObject = CueMenuInfo(snapLat: snap.lat, snapLon: snap.lon, cumKm: snap.cumKm)
+                    cueItem.representedObject = snap
                     menu.addItem(cueItem)
                 }
                 menu.addItem(.separator())
@@ -4308,12 +4313,20 @@ struct CourseEditMapView: NSViewRepresentable {
 
         @objc private func splitSectionFromMenu(_ sender: NSMenuItem) {
             guard let info = sender.representedObject as? CueMenuInfo,
+                  selectSection(of: info),
                   draft.splitSelectedSection(atDistanceKm: info.cumKm) else {
                 NSSound.beep()
                 return
             }
             builtRouteSignature = ""
             refresh()
+        }
+
+        /// 메뉴를 띄운 경로의 섹션을 편집 대상으로 고른다. 그 사이 섹션이 없어졌으면 false.
+        private func selectSection(of info: CueMenuInfo) -> Bool {
+            guard draft.sections.contains(where: { $0.id == info.sectionID }) else { return false }
+            draft.selectSection(info.sectionID)
+            return true
         }
 
         @objc private func insertRoutePointFromMenu(_ sender: NSMenuItem) {
@@ -4386,6 +4399,7 @@ struct CourseEditMapView: NSViewRepresentable {
                                      pointType: selectedValue,
                                      notes: "",
                                      distanceMeters: info.cumKm * 1000)
+            guard selectSection(of: info) else { NSSound.beep(); return }
             draft.appendCuePoint(cue)
             builtRouteSignature = ""; refresh()
         }
@@ -4777,7 +4791,9 @@ extension SectionPalette {
     }
 }
 
+/// 지도 우클릭 메뉴가 가리키는 경로 위 지점. `cumKm`은 `sectionID` 섹션 시작 기준 거리다.
 private struct CueMenuInfo {
+    let sectionID: UUID
     let snapLat, snapLon, cumKm: Double
 }
 

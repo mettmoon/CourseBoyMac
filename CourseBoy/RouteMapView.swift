@@ -434,8 +434,6 @@ struct RouteMapView: View {
     var zoomResetToken: Int = 0
     /// `trackPoints` 기준의 노면 분석. 있으면 노면 표시를 켰을 때 비포장 구간에 점선을 긋는다.
     var surfaceAnalysis: CourseSurfaceAnalysis? = nil
-    /// 지도 메뉴에서 경로 색을 고를 수 있게 할지. 지금은 끄는 화면이 없다.
-    var showsRouteColorMenu: Bool = true
     /// `sectionTrackPoints`와 같은 순서의 섹션 선 불투명도(0.1...1). 비어 있으면 모두 불투명하다.
     var sectionOpacities: [Double] = []
     /// 코스 선 밑에 깔아 보는 외부 이미지들.
@@ -503,7 +501,7 @@ struct RouteMapView: View {
                 MapFitButton(subject: "경로") { fitToken += 1 }
                 MapStylePicker(
                     selection: mapStyle,
-                    routeColor: showsRouteColorMenu ? routeColor : nil
+                    routeColor: routeColor
                 )
             }
             .padding(8)

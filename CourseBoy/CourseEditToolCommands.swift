@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 메뉴 막대의 '도구' 메뉴. 코스 창의 편집 도구(선택·블레이드·줌·경로)를 고른다.
+/// 메뉴 막대의 '도구' 메뉴. 코스 창의 편집 도구(선택·블레이드·줌·이동·경로)를 고른다.
 ///
-/// 단축키(S·B·Z·R)는 메뉴 키 조합으로 걸지 않고 제목에만 적는다. 수식키 없는 키를 메뉴에 걸면
+/// 단축키(S·B·Z·H·R)는 메뉴 키 조합으로 걸지 않고 제목에만 적는다. 수식키 없는 키를 메뉴에 걸면
 /// 텍스트 필드에 글자를 칠 때도 메뉴가 먼저 가로채므로, 키는 CourseEditKeyMonitor가 계속 맡는다.
 struct CourseEditToolCommands: Commands {
     @FocusedValue(\.courseEditToolState) private var state

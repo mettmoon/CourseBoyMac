@@ -3482,7 +3482,7 @@ struct CourseEditMapView: NSViewRepresentable {
 
         func leavesImageDragToMap(at point: CGPoint) -> Bool {
             guard let map = mapView else { return false }
-            if toolState.isSpaceDown || toolState.tool == .zoom { return true }
+            if toolState.isPanActive || toolState.tool == .zoom { return true }
             return toolState.tool.allowsRoutePointDrag && hitsRoutePoint(point, in: map)
         }
 
@@ -3719,7 +3719,7 @@ struct CourseEditMapView: NSViewRepresentable {
             if appliedTool == .route {
                 clearHover(in: map)
                 // 경로를 이을 수 없는 상태면 포인터 옆에 까닭을 적는다.
-                if let caption = routeBlockCaption, !toolState.isSpaceDown {
+                if let caption = routeBlockCaption, !toolState.isPanActive {
                     tooltip.show(in: map, at: point, caption: caption)
                 }
                 return
@@ -3861,7 +3861,7 @@ struct CourseEditMapView: NSViewRepresentable {
                 hover.setToolCursor(cursor)
             }
             // 줌 모드의 드래그는 영역 확대에 쓰므로 지도를 끌어 옮기지 않는다. 스페이스를 누르면 다시 옮긴다.
-            let zoomDrags = tool == .zoom && !toolState.isSpaceDown
+            let zoomDrags = tool == .zoom && !toolState.isPanActive
             if map.isScrollEnabled == zoomDrags { map.isScrollEnabled = !zoomDrags }
             if zoomDragGesture?.isEnabled != zoomDrags {
                 zoomDragGesture?.isEnabled = zoomDrags
@@ -3927,7 +3927,7 @@ struct CourseEditMapView: NSViewRepresentable {
         }
 
         func handleMouseButton(isDown: Bool) {
-            toolState.isPanning = isDown && toolState.isSpaceDown
+            toolState.isPanning = isDown && toolState.isPanActive
         }
 
         /// 지도 중심과 클릭 지점의 가운데를 새 중심으로 삼아 한 단계(2배) 확대·축소한다.
@@ -3980,6 +3980,8 @@ struct CourseEditMapView: NSViewRepresentable {
                 handleSelectionClick(at: pt, in: map)
             case .route:
                 handleRouteClick(at: pt, in: map)
+            case .pan:
+                break
             }
         }
 

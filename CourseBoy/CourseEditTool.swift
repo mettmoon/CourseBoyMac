@@ -10,6 +10,9 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
     case blade
     /// 클릭하면 한 단계 확대, option을 누른 채 클릭하면 한 단계 축소한다.
     case zoom
+    /// 끌어서 화면만 옮긴다. 클릭은 아무 일도 하지 않는다.
+    /// 다른 도구를 쓰다가도 스페이스를 누르고 있는 동안은 이 도구로 잠깐 바뀐다.
+    case pan
     /// 지도를 클릭하면 그 자리까지 경로를 잇는다. 경로에 붙지 않는다.
     case route
 
@@ -20,6 +23,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: "선택"
         case .blade: "블레이드"
         case .zoom: "줌"
+        case .pan: "이동"
         case .route: "경로"
         }
     }
@@ -29,6 +33,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: "cursorarrow"
         case .blade: "scissors"
         case .zoom: "plus.magnifyingglass"
+        case .pan: "hand.raised"
         case .route: "point.topleft.down.to.point.bottomright.curvepath"
         }
     }
@@ -38,6 +43,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: "S"
         case .blade: "B"
         case .zoom: "Z"
+        case .pan: "H"
         case .route: "R"
         }
     }
@@ -48,9 +54,11 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: "경로를 클릭해 섹션을 고르고 지점을 고정한다"
         case .blade: "지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
         case .zoom: "클릭·오른쪽(지도는 위쪽도) 드래그로 확대, option을 누르면 축소"
+        case .pan: "끌어서 화면을 옮긴다\n다른 도구에서도 스페이스를 누르고 있는 동안 이 도구로 바뀐다"
         case .route: "지도를 클릭한 자리까지 경로를 잇는다\n경유지: 끌어서 이동, 우클릭으로 추가·삭제"
         }
-        return "\(title) (\(shortcut))\n\(detail)\n스페이스+드래그: 화면 이동"
+        let header = "\(title) (\(shortcut))\n\(detail)"
+        return self == .pan ? header : header + "\n스페이스+드래그: 화면 이동"
     }
 
     /// 하드웨어 키 코드(입력 소스와 상관없이 같은 키). 한글 입력 중에도 단축키가 먹게 한다.
@@ -59,6 +67,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         case .selection: 1   // S
         case .blade: 11      // B
         case .zoom: 6        // Z
+        case .pan: 4         // H
         case .route: 15      // R
         }
     }
@@ -74,17 +83,22 @@ final class CourseEditToolState {
     var tool: CourseEditTool = .selection
     /// option 키를 누르고 있는지. 줌 모드에서 축소로 바꾼다.
     var isOptionDown = false
-    /// 스페이스 바를 누르고 있는지. 누르는 동안 드래그는 화면 이동만 한다.
+    /// 스페이스 바를 누르고 있는지. 누르는 동안은 고른 도구 대신 이동 도구가 된다.
     var isSpaceDown = false
-    /// 스페이스를 누른 채 드래그하는 중인지. 커서를 쥔 손으로 바꾼다.
+    /// 이동 도구로 드래그하는 중인지. 커서를 쥔 손으로 바꾼다.
     var isPanning = false
+
+    /// 지금 실제로 듣는 도구. 스페이스를 누르고 있는 동안은 고른 도구와 상관없이 이동 도구다.
+    var activeTool: CourseEditTool { isSpaceDown ? .pan : tool }
+    /// 이동 도구가 듣는 중인지(이동 도구를 골랐거나 스페이스를 누르고 있다). 드래그는 화면 이동만 한다.
+    var isPanActive: Bool { activeTool == .pan }
 
     /// 지금 지도·고도 그래프 위에 보일 커서. nil이면 기본 화살표.
     /// 경로 도구의 마커 커서는 지도에서만 보이므로 여기서는 nil이다(`mapCursor`).
     var cursor: NSCursor? {
-        if isSpaceDown { return isPanning ? .closedHand : .openHand }
+        if isPanActive { return isPanning ? .closedHand : .openHand }
         switch tool {
-        case .selection, .route: return nil
+        case .selection, .route, .pan: return nil
         case .blade: return EditToolCursors.blade
         case .zoom: return isOptionDown ? EditToolCursors.zoomOut : EditToolCursors.zoomIn
         }
@@ -103,7 +117,7 @@ final class CourseEditToolState {
     /// SwiftUI 뷰(고도 그래프) 위에 보일 포인터. `cursor`와 같은 모양이며 nil이면 기본 화살표.
     /// SwiftUI ScrollView 안에서는 NSView 커서 사각형이 먹히지 않아 pointerStyle로 바꾼다.
     var pointerStyle: PointerStyle? {
-        if isSpaceDown { return isPanning ? .grabActive : .grabIdle }
+        if isPanActive { return isPanning ? .grabActive : .grabIdle }
         guard let cursor else { return nil }
         let size = cursor.image.size
         guard size.width > 0, size.height > 0 else { return nil }
@@ -112,8 +126,8 @@ final class CourseEditToolState {
                                          y: cursor.hotSpot.y / size.height))
     }
 
-    /// 클릭으로 도구 동작을 해도 되는지. 스페이스를 누르고 있으면 화면 이동만 한다.
-    var acceptsToolClicks: Bool { !isSpaceDown }
+    /// 클릭으로 도구 동작을 해도 되는지. 이동 도구가 듣는 중이면 화면 이동만 한다.
+    var acceptsToolClicks: Bool { !isPanActive }
 
     func resetTransientKeys() {
         isOptionDown = false
@@ -186,7 +200,7 @@ struct EditToolCursorHost: NSViewRepresentable {
     }
 }
 
-/// 편집 창이 키 창일 때 도구 단축키(S·B·Z·R)와 option·스페이스를 가로챈다.
+/// 편집 창이 키 창일 때 도구 단축키(S·B·Z·H·R)와 option·스페이스를 가로챈다.
 /// 텍스트를 입력하는 중이면 키를 그대로 흘려 보낸다.
 /// 창이 처음 열릴 때 AppKit이 첫 텍스트 칸(장소 검색)에 커서를 넣는 것을 걷어 내고,
 /// 텍스트 칸 밖을 누르면 입력을 끝내 단축키가 다시 듣게 한다.
@@ -305,7 +319,8 @@ final class CourseEditKeyMonitor {
             if event.type == .keyUp {
                 guard state.isSpaceDown else { return event }
                 state.isSpaceDown = false
-                state.isPanning = false
+                // 이동 도구를 고른 채라면 끌던 드래그는 그대로 이어진다.
+                if !state.isPanActive { state.isPanning = false }
                 return nil
             }
             guard !isTyping, modifiers.isEmpty else { return event }
@@ -423,7 +438,8 @@ struct CourseEditToolBar: View {
     }
 
     private func toolButton(_ tool: CourseEditTool) -> some View {
-        let isSelected = state.tool == tool
+        // 스페이스를 누르고 있는 동안은 이동 버튼이 잠깐 켜지고, 떼면 고른 도구로 돌아온다.
+        let isSelected = state.activeTool == tool
         let symbol = tool == .zoom && state.isOptionDown ? "minus.magnifyingglass" : tool.symbol
         return Button {
             state.tool = tool

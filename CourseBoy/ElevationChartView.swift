@@ -1088,7 +1088,7 @@ struct ElevationChartView: View {
     /// 구간 드래그 선택을 받을지. 블레이드·줌 도구이거나 스페이스로 화면을 옮기는 중이면 받지 않는다.
     private var acceptsRangeDrag: Bool {
         guard let toolState else { return true }
-        guard !toolState.isSpaceDown, panStartOffsetX == nil else { return false }
+        guard !toolState.isPanActive, panStartOffsetX == nil else { return false }
         return toolState.tool == .selection || toolState.tool == .route
     }
 
@@ -1125,12 +1125,12 @@ struct ElevationChartView: View {
 
     private func handlePanChanged(value: DragGesture.Value) {
         guard let toolState else { return }
-        if zoomScrubStart != nil || (panStartOffsetX == nil && toolState.tool == .zoom && !toolState.isSpaceDown) {
+        if zoomScrubStart != nil || (panStartOffsetX == nil && toolState.tool == .zoom && !toolState.isPanActive) {
             handleZoomScrub(value: value, toolState: toolState)
             return
         }
         if panStartOffsetX == nil {
-            guard toolState.isSpaceDown else { return }
+            guard toolState.isPanActive else { return }
             panStartOffsetX = scrollOffsetX
             toolState.isPanning = true
         }
@@ -1239,7 +1239,7 @@ struct ElevationChartView: View {
             case .zoom:
                 zoomStep(atX: location.x, contentWidth: contentWidth, zoomIn: !toolState.isOptionDown)
                 return
-            case .selection, .route:
+            case .selection, .route, .pan:
                 break
             }
         }

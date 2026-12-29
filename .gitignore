@@ -26,11 +26,6 @@ Icon
 **/DerivedData/
 **/.derivedData/
 
-# 예전 Python 도구가 남긴 로컬 파일 (cookies.json에는 Strava 세션 쿠키가 들어 있음)
-cookies.json
-output/
-__pycache__/
-
 # Claude Code 개인 로컬 설정 (공유 설정은 .claude/settings.json)
 .claude/settings.local.json
 .claude/.cc-writes/

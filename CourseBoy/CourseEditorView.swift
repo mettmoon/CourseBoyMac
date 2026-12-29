@@ -87,6 +87,8 @@ struct CourseEditorView: View {
     @State private var rangeSelection: ChartRangeSelection?
     /// 지도·고도 그래프를 클릭해 고정한 지점(코스 누적 거리, km).
     @State private var pinnedDistanceKm: Double?
+    /// 다음 큐 선택 변경에서 구간 선택을 그대로 둘지. ESC로 큐만 풀 때 따로 끌어 만든 구간을 지킨다.
+    @State private var keepsRangeOnNextCueChange = false
     @State private var isInspectorPresented = true
     /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간·지점)을 따라 바뀐다.
     @State private var inspectorTab: CourseInspectorTab = .course
@@ -236,7 +238,11 @@ struct CourseEditorView: View {
             if tool == .route { isInspectorPresented = true }
         }
         .onChange(of: selectedCueIDs) { _, ids in
-            syncRangeSelectionFromCueSelection(ids)
+            if keepsRangeOnNextCueChange {
+                keepsRangeOnNextCueChange = false
+            } else {
+                syncRangeSelectionFromCueSelection(ids)
+            }
             // 두 개를 고르면 구간이 되어 선택 구간 탭으로 간다(아래 rangeSelection 변경).
             if !ids.isEmpty, ids.count != 2 { inspectorTab = .cue }
         }
@@ -262,17 +268,17 @@ struct CourseEditorView: View {
             rangeSelection = nil
             pinnedDistanceKm = nil
         }
-        // ESC는 구간 선택이 있을 때만 해제한다.
-        .onEscapeKey(isEnabled: rangeSelection != nil) { clearRangeSelection() }
         .onAppear {
             draft.undoManager = undoManager
-            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
+            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window },
+                             onEscape: { clearNextSelection() })
         }
         .onChange(of: undoManager) { _, manager in
             draft.undoManager = manager
         }
         .onChange(of: mapViewRef) {
-            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window })
+            keyMonitor.start(state: toolState, window: { [mapViewRef] in mapViewRef?.window },
+                             onEscape: { clearNextSelection() })
         }
         .onDisappear {
             keyMonitor.stop()
@@ -331,6 +337,69 @@ struct CourseEditorView: View {
     }
 
     // MARK: - 선택 (큐·구간·지점)
+
+    /// ESC를 누를 때마다 선택을 하나씩 푼다. 푼 것이 있으면 true.
+    /// 순서: (이미지 조절 끝내기) → 선택 위치 → 큐시트 → 선택 구간 → 레이어 → 장소 검색 결과.
+    /// 인스펙터는 남은 선택 가운데 다음에 풀릴 것의 탭으로 옮긴다.
+    private func clearNextSelection() -> Bool {
+        // 이미지 조절은 선택이 아니라 모드라서 가장 먼저 끝낸다.
+        if selectedImageLayerID != nil {
+            selectedImageLayerID = nil
+            return true
+        }
+        let hasRange = rangeSelection != nil
+        if pinnedDistanceKm != nil {
+            pinnedDistanceKm = nil
+            showNextSelectionTab(cueIDs: selectedCueIDs, hasRange: hasRange)
+            return true
+        }
+        if !selectedCueIDs.isEmpty {
+            if selectedCueIDs.count == 2 {
+                // 큐 두 개가 만든 구간은 큐와 한 몸이라 함께 푼다.
+                clearRangeSelection()
+                showNextSelectionTab(cueIDs: [], hasRange: false)
+            } else {
+                // 따로 끌어 만든 구간은 다음 ESC에서 풀도록 남긴다.
+                keepsRangeOnNextCueChange = hasRange
+                selectedCueIDs.removeAll()
+                showNextSelectionTab(cueIDs: [], hasRange: hasRange)
+            }
+            return true
+        }
+        if hasRange {
+            clearRangeSelection()
+            showNextSelectionTab(cueIDs: [], hasRange: false)
+            return true
+        }
+        if hasLayerSelection {
+            selectedLayerIDs = []
+            draft.isSectionSelectionCleared = true
+            return true
+        }
+        // 선택이 모두 풀렸으면 지도에 남은 장소 검색 결과를 지운다(검색 칸의 지우기 버튼과 같다).
+        if !searchResults.isEmpty {
+            searchQuery = ""
+            searchResults = []
+            searchError = nil
+            return true
+        }
+        return false
+    }
+
+    /// 레이어 목록이나 지도에 선택 표시가 남아 있는지.
+    private var hasLayerSelection: Bool {
+        !selectedLayerIDs.isEmpty || !draft.isSectionSelectionCleared
+    }
+
+    private func showNextSelectionTab(cueIDs: Set<UUID>, hasRange: Bool) {
+        if !cueIDs.isEmpty, !(cueIDs.count == 2 && hasRange) {
+            inspectorTab = .cue
+        } else if hasRange {
+            inspectorTab = .range
+        } else if hasLayerSelection {
+            inspectorTab = .layer
+        }
+    }
 
     /// 구간 선택을 해제한다(ESC·해제 버튼). 큐 두 개를 골라 생긴 구간이면 그 큐 선택도 함께 비워,
     /// 큐는 선택돼 있는데 구간만 없는 어긋난 상태가 남지 않게 한다.

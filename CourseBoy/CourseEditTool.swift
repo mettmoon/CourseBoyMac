@@ -231,6 +231,8 @@ struct EditToolCursorHost: NSViewRepresentable {
 final class CourseEditKeyMonitor {
     /// 스페이스 바의 하드웨어 키 코드.
     nonisolated static let spaceKeyCode: UInt16 = 49
+    /// ESC의 하드웨어 키 코드.
+    nonisolated static let escapeKeyCode: UInt16 = 53
     private var monitor: Any?
     private var mouseMonitor: Any?
     private var resignObserver: NSObjectProtocol?
@@ -238,7 +240,10 @@ final class CourseEditKeyMonitor {
     /// 창이 열리며 저절로 잡힌 입력 포커스를 이미 걷어 냈는지.
     private var didClearInitialFocus = false
 
-    func start(state: CourseEditToolState, window: @escaping () -> NSWindow?) {
+    /// `onEscape`는 텍스트 입력 중이 아닐 때 ESC를 누르면 부른다. true를 돌려주면 ESC를 여기서 끝내고,
+    /// false면 그대로 흘려 보낸다.
+    func start(state: CourseEditToolState, window: @escaping () -> NSWindow?,
+               onEscape: @escaping @MainActor () -> Bool = { false }) {
         stop()
         mouseMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]
@@ -277,7 +282,7 @@ final class CourseEditKeyMonitor {
                 let editWindow = window()
                 let cursorBefore = state.cursor
                 let toolBefore = state.tool
-                let result = Self.handle(event, state: state, window: editWindow)
+                let result = Self.handle(event, state: state, window: editWindow, onEscape: onEscape)
                 // 키로 커서가 바뀌었거나 도구 커서를 쓰는 중이면, 이벤트 처리와 커서 영역 재계산이
                 // 끝난 뒤 마우스 아래 커서를 다시 맞춘다. 마우스를 움직이지 않아도 바로 보이게 한다.
                 if let editWindow, event.window === editWindow,
@@ -338,7 +343,8 @@ final class CourseEditKeyMonitor {
         window.makeFirstResponder(nil)
     }
 
-    private static func handle(_ event: NSEvent, state: CourseEditToolState, window: NSWindow?) -> NSEvent? {
+    private static func handle(_ event: NSEvent, state: CourseEditToolState, window: NSWindow?,
+                               onEscape: @MainActor () -> Bool) -> NSEvent? {
         guard let window, event.window === window else { return event }
 
         if event.type == .flagsChanged {
@@ -358,6 +364,14 @@ final class CourseEditKeyMonitor {
             }
             guard !isTyping, modifiers.isEmpty else { return event }
             state.isSpaceDown = true
+            return nil
+        }
+
+        if event.keyCode == escapeKeyCode {
+            // 입력 중의 ESC는 그 칸(이름 바꾸기·검색 취소)이 받는다.
+            guard event.type == .keyDown, !isTyping, modifiers.isEmpty, !event.isARepeat, onEscape() else {
+                return event
+            }
             return nil
         }
 

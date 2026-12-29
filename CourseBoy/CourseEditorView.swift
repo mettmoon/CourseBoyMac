@@ -392,6 +392,8 @@ struct CourseEditorView: View {
         let id = draft.sections[index].id
         let wasSelected = draft.highlightedSectionID == id
         draft.selectSection(id)
+        // 새로 고른 레이어라면 인스펙터도 레이어 탭으로 옮긴다(목록에서 고를 때와 같게).
+        if !wasSelected { inspectorTab = .layer }
         return wasSelected
     }
 

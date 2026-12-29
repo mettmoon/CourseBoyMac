@@ -6,7 +6,10 @@ extension UTType {
     static var tcx: UTType { UTType(filenameExtension: "tcx") ?? .xml }
 }
 
-struct TCXExportOptions {
+struct CourseExportOptions {
+    /// 파일 안에 적히는 코스 제목. 저장 패널에서 고쳐 쓸 수 있고, 편집 중인 코스의 제목은 바뀌지 않는다.
+    var title: String
+    /// TCX에서만 쓴다.
     var usesNameAsNotes: Bool = false
     var simplification = CourseExportSimplification()
 }
@@ -39,32 +42,35 @@ enum Exporter {
 
     /// TCX 저장 패널을 띄우고, 사용자가 선택한 옵션을 dataBuilder에 전달해 실제 데이터를 생성한다.
     /// dataBuilder가 nil을 반환하면 저장이 취소된다. 패널에 파일 용량을 미리 보여 줄 때도 dataBuilder를 쓴다.
+    /// - Parameter title: 코스 제목. 파일 이름과 패널의 `코스 제목` 칸의 처음 값으로 쓴다.
     /// - Parameter hasSurface: 코스에 노면 정보가 있는지. 있으면 비포장 구간의 밀도를 따로 고를 수 있다.
     @MainActor
     @discardableResult
     static func saveTCX(
-        filename: String,
+        title: String,
         hasSurface: Bool,
-        dataBuilder: @escaping (TCXExportOptions) -> Data?
+        dataBuilder: @escaping (CourseExportOptions) -> Data?
     ) -> Bool {
         save(
-            filename: filename, type: .tcx, extension: "tcx", message: "TCX 파일로 저장할 위치를 선택하세요",
-            accessory: CourseExportAccessoryView(hasSurface: hasSurface, showsNameAsNotes: true, dataBuilder: dataBuilder)
+            filename: title, type: .tcx, extension: "tcx", message: "TCX 파일로 저장할 위치를 선택하세요",
+            accessory: CourseExportAccessoryView(
+                title: title, hasSurface: hasSurface, showsNameAsNotes: true, dataBuilder: dataBuilder
+            )
         )
     }
 
     @MainActor
     @discardableResult
     static func saveGPX(
-        filename: String,
+        title: String,
         hasSurface: Bool,
-        dataBuilder: @escaping (CourseExportSimplification) -> Data?
+        dataBuilder: @escaping (CourseExportOptions) -> Data?
     ) -> Bool {
         save(
-            filename: filename, type: .gpx, extension: "gpx", message: "GPX 파일로 저장할 위치를 선택하세요",
-            accessory: CourseExportAccessoryView(hasSurface: hasSurface, showsNameAsNotes: false) { options in
-                dataBuilder(options.simplification)
-            }
+            filename: title, type: .gpx, extension: "gpx", message: "GPX 파일로 저장할 위치를 선택하세요",
+            accessory: CourseExportAccessoryView(
+                title: title, hasSurface: hasSurface, showsNameAsNotes: false, dataBuilder: dataBuilder
+            )
         )
     }
 
@@ -114,8 +120,10 @@ private final class CourseExportAccessoryView: NSView {
     private static let densityKey = "courseExportDensity"
     private static let unpavedDensityKey = "courseExportUnpavedDensity"
 
+    private let originalTitle: String
     private let hasSurface: Bool
-    private let dataBuilder: (TCXExportOptions) -> Data?
+    private let dataBuilder: (CourseExportOptions) -> Data?
+    private let titleField = NSTextField()
     private let densityPopUp = NSPopUpButton()
     private let unpavedPopUp = NSPopUpButton()
     private let summaryLabel = NSTextField(labelWithString: "")
@@ -125,9 +133,16 @@ private final class CourseExportAccessoryView: NSView {
     /// 덜어내지 않았을 때의 파일 용량. 메모 옵션에 따라 달라지므로 옵션별로 한 번씩만 만든다.
     private var originalByteCounts: [Bool: Int] = [:]
 
-    private var options: TCXExportOptions {
+    /// 칸을 비우면 원래 코스 제목으로 내보낸다.
+    private var title: String {
+        let typed = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? originalTitle : typed
+    }
+
+    private var options: CourseExportOptions {
         let densities = CourseExportDensity.allCases
-        return TCXExportOptions(
+        return CourseExportOptions(
+            title: title,
             usesNameAsNotes: nameAsNotesCheckbox.state == .on,
             simplification: CourseExportSimplification(
                 density: densities[max(0, densityPopUp.indexOfSelectedItem)],
@@ -136,7 +151,13 @@ private final class CourseExportAccessoryView: NSView {
         )
     }
 
-    init(hasSurface: Bool, showsNameAsNotes: Bool, dataBuilder: @escaping (TCXExportOptions) -> Data?) {
+    init(
+        title: String,
+        hasSurface: Bool,
+        showsNameAsNotes: Bool,
+        dataBuilder: @escaping (CourseExportOptions) -> Data?
+    ) {
+        self.originalTitle = title
         self.hasSurface = hasSurface
         self.dataBuilder = dataBuilder
         super.init(frame: .zero)
@@ -159,7 +180,13 @@ private final class CourseExportAccessoryView: NSView {
         summaryLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
         // 노면 정보가 있으면 `포인트 밀도` 아래에 포장·비포장 구간을 묶고, 없으면 한 줄로 둔다.
-        var rows: [[NSView]] = []
+        titleField.stringValue = title
+        titleField.placeholderString = title
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.usesSingleLineMode = true
+
+        var rows: [[NSView]] = [[NSTextField(labelWithString: "코스 제목:"), titleField]]
+        let densityHeaderRow = rows.count
         if hasSurface {
             let header = NSTextField(labelWithString: "포인트 밀도")
             header.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
@@ -181,8 +208,9 @@ private final class CourseExportAccessoryView: NSView {
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
         if hasSurface {
-            grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 2), verticalRange: NSRange(location: 0, length: 1))
-            grid.cell(atColumnIndex: 0, rowIndex: 0).xPlacement = .leading
+            grid.mergeCells(inHorizontalRange: NSRange(location: 0, length: 2), verticalRange: NSRange(location: densityHeaderRow, length: 1))
+            grid.cell(atColumnIndex: 0, rowIndex: densityHeaderRow).xPlacement = .leading
+            grid.row(at: densityHeaderRow).topPadding = 6
         }
         if showsNameAsNotes {
             grid.row(at: rows.count - 1).topPadding = 6
@@ -194,6 +222,7 @@ private final class CourseExportAccessoryView: NSView {
             grid.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             grid.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             widthAnchor.constraint(greaterThanOrEqualToConstant: 420),
+            titleField.widthAnchor.constraint(equalToConstant: 280),
         ])
         updateSummary()
         setFrameSize(fittingSize)
@@ -242,7 +271,9 @@ private final class CourseExportAccessoryView: NSView {
 
     private func originalByteCount(usesNameAsNotes: Bool) -> Int? {
         if let cached = originalByteCounts[usesNameAsNotes] { return cached }
-        let count = dataBuilder(TCXExportOptions(usesNameAsNotes: usesNameAsNotes, simplification: .original))?.count
+        let count = dataBuilder(
+            CourseExportOptions(title: title, usesNameAsNotes: usesNameAsNotes, simplification: .original)
+        )?.count
         originalByteCounts[usesNameAsNotes] = count
         return count
     }

@@ -1045,9 +1045,9 @@ struct CourseEditorView: View {
             return
         }
 
-        Exporter.saveTCX(filename: title, hasSurface: hasExportSurface) { options in
+        Exporter.saveTCX(title: title, hasSurface: hasExportSurface) { options in
             return try? CourseTCXFileCoder.makeTCXData(
-                title: title,
+                title: options.title,
                 tracks: exportTracks(options.simplification),
                 trackNames: draft.allCourseSectionNames,
                 cuePoints: applyExportOptions(options, to: draft.allCourseCuePoints)
@@ -1062,10 +1062,10 @@ struct CourseEditorView: View {
             return
         }
 
-        Exporter.saveGPX(filename: title, hasSurface: hasExportSurface) { simplification in
+        Exporter.saveGPX(title: title, hasSurface: hasExportSurface) { options in
             try? CourseGPXFileCoder.makeGPXData(
-                title: title,
-                tracks: exportTracks(simplification),
+                title: options.title,
+                tracks: exportTracks(options.simplification),
                 cuePoints: draft.allCourseCuePoints
             )
         }
@@ -1089,7 +1089,7 @@ struct CourseEditorView: View {
         )
     }
 
-    private func applyExportOptions(_ options: TCXExportOptions, to cuePoints: [CourseCuePoint]) -> [CourseCuePoint] {
+    private func applyExportOptions(_ options: CourseExportOptions, to cuePoints: [CourseCuePoint]) -> [CourseCuePoint] {
         guard options.usesNameAsNotes else { return cuePoints }
         return cuePoints.map { cue in
             var copy = cue

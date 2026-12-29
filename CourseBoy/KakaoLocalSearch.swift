@@ -124,3 +124,90 @@ enum GoogleMapsLink {
         return comps.url!
     }
 }
+
+// MARK: - NaverMapLink
+
+enum NaverMapLink {
+    /// 네이버지도 웹 URL. 좌표 검색으로 핀을 찍고, `c`로 지도 중심(경도,위도,줌)도 함께 넘긴다.
+    /// 네이버는 이 형식을 공식 문서로 내놓지 않았다.
+    static func webURL(lat: Double, lon: Double) -> URL {
+        URL(string: "https://map.naver.com/p/search/\(lat),\(lon)?c=\(lon),\(lat),16,0,0,0,dh")!
+    }
+
+    #if DEBUG
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CourseBoy",
+                                       category: "NaverMapLink")
+
+    /// 네이버지도 거리뷰를 연다. (디버그 빌드 전용)
+    ///
+    /// 거리뷰 URL은 좌표가 아니라 파노라마 ID가 필요한데, 좌표로 ID를 찾는 공식 API가 없다.
+    /// 네이버지도 웹이 내부적으로 쓰는 비공식 조회를 빌려 쓰므로 언제든 막힐 수 있어
+    /// 릴리스 빌드에는 넣지 않는다. 조회에 실패하면 일반 지도를 연다.
+    @MainActor
+    static func openRoadview(lat: Double, lon: Double) async {
+        let url: URL
+        if let panoID = await nearbyPanoramaID(lat: lat, lon: lon) {
+            var comps = URLComponents(string: "https://map.naver.com/p")!
+            comps.queryItems = [
+                .init(name: "c", value: "\(lon),\(lat),16,0,0,0,adh"),
+                .init(name: "p", value: "\(panoID),0,10,80,Float"),
+            ]
+            url = comps.url!
+        } else {
+            logger.warning("네이버 파노라마 ID를 찾지 못해 일반 지도를 엽니다. lat=\(lat) lon=\(lon)")
+            url = webURL(lat: lat, lon: lon)
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    private static func nearbyPanoramaID(lat: Double, lon: Double) async -> String? {
+        guard let url = URL(string: "https://map.naver.com/p/api/panorama/nearby/\(lon)/\(lat)/3") else {
+            return nil
+        }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("https://map.naver.com/", forHTTPHeaderField: "Referer")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                logger.warning("네이버 파노라마 조회 HTTP \(status)")
+                return nil
+            }
+            let id = firstPanoramaID(in: try JSONSerialization.jsonObject(with: data))
+            if id == nil {
+                logger.warning("네이버 파노라마 응답에서 ID를 찾지 못함: \(String(decoding: data.prefix(500), as: UTF8.self))")
+            }
+            return id
+        } catch {
+            logger.warning("네이버 파노라마 조회 실패: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 응답 구조가 문서화되어 있지 않아, `features[].properties.id`를 먼저 보고
+    /// 없으면 처음 나오는 `id` 값을 깊이 우선으로 찾는다.
+    private static func firstPanoramaID(in json: Any) -> String? {
+        func string(_ value: Any?) -> String? {
+            if let s = value as? String, !s.isEmpty { return s }
+            if let n = value as? NSNumber { return n.stringValue }
+            return nil
+        }
+        if let dict = json as? [String: Any] {
+            if let features = dict["features"] as? [[String: Any]] {
+                for feature in features {
+                    if let id = string((feature["properties"] as? [String: Any])?["id"]) { return id }
+                }
+            }
+            if let id = string(dict["id"]) { return id }
+            for value in dict.values {
+                if let id = firstPanoramaID(in: value) { return id }
+            }
+        } else if let array = json as? [Any] {
+            for value in array {
+                if let id = firstPanoramaID(in: value) { return id }
+            }
+        }
+        return nil
+    }
+    #endif
+}

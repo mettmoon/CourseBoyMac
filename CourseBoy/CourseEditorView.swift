@@ -4204,6 +4204,22 @@ struct CourseEditMapView: NSViewRepresentable {
             googleRoadviewItem.representedObject = coord
             menu.addItem(googleRoadviewItem)
 
+            menu.addItem(.separator())
+
+            let naverMapItem = NSMenuItem(title: "네이버지도에서 보기",
+                                          action: #selector(openNaverMap(_:)), keyEquivalent: "")
+            naverMapItem.target = self
+            naverMapItem.representedObject = coord
+            menu.addItem(naverMapItem)
+
+            #if DEBUG
+            let naverRoadviewItem = NSMenuItem(title: "네이버지도에서 로드뷰 보기",
+                                               action: #selector(openNaverRoadview(_:)), keyEquivalent: "")
+            naverRoadviewItem.target = self
+            naverRoadviewItem.representedObject = coord
+            menu.addItem(naverRoadviewItem)
+            #endif
+
             NSMenu.popUpContextMenu(menu, with: NSApp.currentEvent ?? NSEvent(), for: map)
         }
 
@@ -4302,6 +4318,18 @@ struct CourseEditMapView: NSViewRepresentable {
             guard let coord = sender.representedObject as? CLLocationCoordinate2D else { return }
             NSWorkspace.shared.open(GoogleMapsLink.roadviewURL(lat: coord.latitude, lon: coord.longitude))
         }
+
+        @objc private func openNaverMap(_ sender: NSMenuItem) {
+            guard let coord = sender.representedObject as? CLLocationCoordinate2D else { return }
+            NSWorkspace.shared.open(NaverMapLink.webURL(lat: coord.latitude, lon: coord.longitude))
+        }
+
+        #if DEBUG
+        @objc private func openNaverRoadview(_ sender: NSMenuItem) {
+            guard let coord = sender.representedObject as? CLLocationCoordinate2D else { return }
+            Task { await NaverMapLink.openRoadview(lat: coord.latitude, lon: coord.longitude) }
+        }
+        #endif
 
         @objc private func addCueFromMenu(_ sender: NSMenuItem) {
             guard let info = sender.representedObject as? CueMenuInfo else { return }

@@ -1348,6 +1348,17 @@ struct ElevationChartView: View {
             NSWorkspace.shared.open(GoogleMapsLink.roadviewURL(lat: info.lat, lon: info.lon))
         }
 
+        menu.addItem(.separator())
+
+        addItem("네이버지도에서 보기") {
+            NSWorkspace.shared.open(NaverMapLink.webURL(lat: info.lat, lon: info.lon))
+        }
+        #if DEBUG
+        addItem("네이버지도에서 로드뷰 보기") {
+            Task { await NaverMapLink.openRoadview(lat: info.lat, lon: info.lon) }
+        }
+        #endif
+
         // 각 메뉴 항목의 target은 popUpContextMenu 동안 retain되어야 한다.
         objc_setAssociatedObject(menu, &MenuActionTarget.assocKey, targets, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         if let event = NSApp.currentEvent, let view = event.window?.contentView {

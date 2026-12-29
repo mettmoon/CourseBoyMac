@@ -3882,10 +3882,10 @@ struct CourseEditMapView: NSViewRepresentable {
         weak var zoomDragGesture: NSPanGestureRecognizer?
         /// 줌 드래그를 시작할 때의 화면 범위와 기준 지점(시작 지점의 지도 좌표).
         private var zoomDragStart: (rect: MKMapRect, anchor: MKMapPoint)?
-        /// 이만큼(pt) 가로로 끌면 배율이 두 배가 된다.
+        /// 이만큼(pt) 오른쪽이나 위로 끌면 배율이 두 배가 된다.
         private static let zoomDragPointsPerDoubling: CGFloat = 120
 
-        /// 줌 모드 드래그: 시작 지점을 고정한 채 오른쪽으로 끌수록 확대, 왼쪽으로 끌수록 축소한다.
+        /// 줌 모드 드래그: 시작 지점을 고정한 채 오른쪽·위로 끌수록 확대, 왼쪽·아래로 끌수록 축소한다.
         /// option을 누르고 있으면 방향이 반대다.
         @objc func handleZoomDrag(_ gesture: NSPanGestureRecognizer) {
             guard let map = mapView else { return }
@@ -3908,7 +3908,10 @@ struct CourseEditMapView: NSViewRepresentable {
 
         private func applyZoomDrag(_ gesture: NSPanGestureRecognizer, in map: MKMapView) {
             guard let (rect, anchor) = zoomDragStart, rect.width > 0, rect.height > 0 else { return }
-            var dx = gesture.translation(in: map).x
+            let translation = gesture.translation(in: map)
+            // 위로 끈 만큼도 확대로 친다. 뷰 좌표가 뒤집혀 있으면 위쪽이 -y다.
+            let up = map.isFlipped ? -translation.y : translation.y
+            var dx = translation.x + up
             if toolState.isOptionDown { dx = -dx }
             // 확대할수록 보이는 범위가 줄어든다.
             let sizeFactor = pow(2, -Double(dx / Self.zoomDragPointsPerDoubling))

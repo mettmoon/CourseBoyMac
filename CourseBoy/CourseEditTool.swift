@@ -47,7 +47,7 @@ enum CourseEditTool: String, CaseIterable, Identifiable {
         let detail = switch self {
         case .selection: "경로를 클릭해 섹션을 고르고 지점을 고정한다"
         case .blade: "지도·고도 그래프의 경로를 클릭해 섹션을 나눈다"
-        case .zoom: "클릭·오른쪽 드래그로 확대, option을 누르면 축소"
+        case .zoom: "클릭·오른쪽(지도는 위쪽도) 드래그로 확대, option을 누르면 축소"
         case .route: "지도를 클릭한 자리까지 경로를 잇는다\n경유지: 끌어서 이동, 우클릭으로 추가·삭제"
         }
         return "\(title) (\(shortcut))\n\(detail)\n스페이스+드래그: 화면 이동"

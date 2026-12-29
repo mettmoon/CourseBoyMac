@@ -1408,8 +1408,30 @@ private struct RouteEnginePicker: View {
 
 // MARK: - CourseEditorCuesheetSidebar
 
+/// 좌측 사이드바의 탭.
+private enum CourseSidebarTab: String, CaseIterable, Identifiable {
+    case layer, cue
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .layer: "레이어"
+        case .cue: "큐시트"
+        }
+    }
+
+    /// 탭에 제목 대신 보여 주는 SF Symbol 이름. 우측 인스펙터의 같은 탭과 맞춘다.
+    var systemImage: String {
+        switch self {
+        case .layer: CourseInspectorTab.layer.systemImage
+        case .cue: CourseInspectorTab.cue.systemImage
+        }
+    }
+}
+
 /// 코스 창 좌측 사이드바.
-/// 위에서부터 레이어 목록(섹션과 지도에 까는 이미지), 큐시트를 차례로 둔다.
+/// 우측 인스펙터처럼 탭으로 나뉜다: 레이어 목록(섹션과 지도에 까는 이미지)과 큐시트.
 /// 큐시트는 코스에 넣은 모든 섹션의 큐를 코스 거리 순서로 보여 준다.
 private struct CourseEditorCuesheetSidebar: View {
     var draft: CourseEditorDraft
@@ -1440,6 +1462,7 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 경로 색 설정. 모든 코스 창이 함께 쓴다.
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
+    @State private var tab: CourseSidebarTab = .layer
     @State private var sectionImportCandidates: CourseSectionImportCandidates?
     /// 목록 선택을 마지막으로 바꾼 클릭. 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
     @State private var lastSelectionClick: (eventNumber: Int?, time: Date)?
@@ -1450,15 +1473,58 @@ private struct CourseEditorCuesheetSidebar: View {
     @FocusState private var isRenameFieldFocused: Bool
 
     var body: some View {
-        let pts = draft.allCourseTrackPoints
+        VStack(spacing: 0) {
+            Picker("목록", selection: $tab) {
+                ForEach(CourseSidebarTab.allCases) { tab in
+                    Image(systemName: tab.systemImage)
+                        .accessibilityLabel(tab.title)
+                        .help(tab.title)
+                        .tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            switch tab {
+            case .layer: layerList
+            case .cue: cuesheetList
+            }
+        }
+        // 선택 동기화는 탭과 상관없이 돌아야 하므로 레이어 목록이 아니라 사이드바 전체에 단다.
+        .onAppear { selectedLayerIDs = [draft.selectedSectionID] }
+        // 지도 등에서 다른 섹션을 고르면 목록 선택도 그 섹션 하나로 맞춘다.
+        .onChange(of: draft.selectedSectionID) { _, id in
+            if !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
+        }
+        // 선택을 푼 섹션을 지도 등에서 다시 고르면 목록에도 다시 표시한다.
+        .onChange(of: draft.isSectionSelectionCleared) { _, cleared in
+            let id = draft.selectedSectionID
+            if !cleared, !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
+        }
+        .sheet(item: $sectionImportCandidates) { candidates in
+            CourseSectionImportPicker(
+                candidates: candidates,
+                onAdd: { sections, includeInCourse in
+                    insertImportedSections(sections, includeInCourse: includeInCourse, atLayerIndex: candidates.layerIndex)
+                    sectionImportCandidates = nil
+                },
+                onCancel: { sectionImportCandidates = nil }
+            )
+        }
+    }
+
+    // MARK: 큐시트 목록
+
+    @ViewBuilder
+    private var cuesheetList: some View {
         let cues = draft.allCourseCuePoints
         let elevationProgress = draft.courseElevationProgress
 
         VStack(spacing: 0) {
-            layerList
-
-            Divider()
-
             HStack {
                 Text("큐시트")
                     .font(.subheadline.bold())
@@ -1530,19 +1596,7 @@ private struct CourseEditorCuesheetSidebar: View {
                 }
             }
         }
-        .sheet(item: $sectionImportCandidates) { candidates in
-            CourseSectionImportPicker(
-                candidates: candidates,
-                onAdd: { sections, includeInCourse in
-                    insertImportedSections(sections, includeInCourse: includeInCourse, atLayerIndex: candidates.layerIndex)
-                    sectionImportCandidates = nil
-                },
-                onCancel: { sectionImportCandidates = nil }
-            )
-        }
     }
-
-    // MARK: 큐시트 목록
 
     /// 목록에서 고른 클릭을 적어 두어, 그 클릭이 곧바로 선택 해제로 이어지지 않게 한다.
     private var cueSelection: Binding<Set<UUID>> {
@@ -1695,18 +1749,9 @@ private struct CourseEditorCuesheetSidebar: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, Self.sectionRowHeight)
-            .frame(height: min(CGFloat(draft.layerIDs.count) * Self.sectionRowHeight + 10, 240))
+            // 탭 하나를 통째로 쓰므로 남는 높이를 모두 채운다.
+            .frame(maxHeight: .infinity)
             .padding(.bottom, 6)
-        }
-        .onAppear { selectedLayerIDs = [draft.selectedSectionID] }
-        // 지도 등에서 다른 섹션을 고르면 목록 선택도 그 섹션 하나로 맞춘다.
-        .onChange(of: draft.selectedSectionID) { _, id in
-            if !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
-        }
-        // 선택을 푼 섹션을 지도 등에서 다시 고르면 목록에도 다시 표시한다.
-        .onChange(of: draft.isSectionSelectionCleared) { _, cleared in
-            let id = draft.selectedSectionID
-            if !cleared, !selectedLayerIDs.contains(id) { selectedLayerIDs = [id] }
         }
     }
 

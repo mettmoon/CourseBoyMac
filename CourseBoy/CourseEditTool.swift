@@ -166,8 +166,12 @@ final class CourseEditToolState {
             let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if view.visibleRect.contains(point) {
                 // 지도는 경로 도구의 마커 커서처럼 지도에서만 쓰는 커서를 따로 가진다.
-                let cursor = view is HoverMapView ? (view as? HoverMapView)?.toolCursor : cursor
-                (cursor ?? .arrow).set()
+                if let map = view as? HoverMapView {
+                    // 지도 위에 띄운 다른 UI(장소 검색 칸 등) 위에서는 그 UI의 커서를 둔다.
+                    if map.isPointerOnMap { (map.toolCursor ?? .arrow).set() }
+                } else {
+                    (cursor ?? .arrow).set()
+                }
                 return
             }
         }

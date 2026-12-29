@@ -171,22 +171,49 @@ final class HoverMapView: MKMapView {
     /// 고른 이미지 레이어를 지도에서 끌어 조절하는 조작. 이미지 위에서 누른 드래그는 지도 대신 이쪽이 받는다.
     var imageManipulator: CourseImageLayerManipulator?
     private var isManipulatingImage = false
+    /// 직전 마우스 이동 때 마우스가 지도 자체 위에 있었는지.
+    private var wasPointerOnMap = false
 
     func setToolCursor(_ cursor: NSCursor?) {
         guard cursor !== toolCursor else { return }
         toolCursor = cursor
-        window?.invalidateCursorRects(for: self)
-        if let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
-            (cursor ?? .arrow).set()
-        }
+        if isPointerOnMap { (cursor ?? .arrow).set() }
     }
 
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        if let toolCursor { addCursorRect(bounds, cursor: toolCursor) }
+    /// 마우스가 지도 자체 위에 있는지. 지도 위에 띄운 다른 UI(장소 검색 칸, 버튼 등) 위에 있으면 false다.
+    /// 추적 영역과 cursorUpdate는 위에 겹친 뷰를 가리지 않고 지도에 오므로, 도구 커서를 쓰기 전에 확인한다.
+    var isPointerOnMap: Bool {
+        guard let window else { return false }
+        return viewUnderPointer(in: window)?.isDescendant(of: self) ?? false
+    }
+
+    private func viewUnderPointer(in window: NSWindow) -> NSView? {
+        guard let root = window.contentView else { return nil }
+        let location = window.mouseLocationOutsideOfEventStream
+        return root.hitTest(root.superview?.convert(location, from: nil) ?? location)
+    }
+
+    /// 지도 위에 겹친 UI에 맞는 커서를 보인다. 텍스트 입력 칸이면 I빔, 아니면 화살표다.
+    private func setOverlayCursor() {
+        guard NSEvent.pressedMouseButtons == 0, let window else { return }
+        var view = viewUnderPointer(in: window)
+        while let current = view {
+            if current is NSTextView || (current as? NSTextField)?.isEditable == true {
+                NSCursor.iBeam.set()
+                return
+            }
+            view = current.superview
+        }
+        NSCursor.arrow.set()
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        guard isPointerOnMap else {
+            // 입력 칸의 깜박이는 커서처럼 화면이 다시 그려질 때마다 여기로 오므로,
+            // 도구 커서를 쓰면 입력 칸의 I빔과 번갈아 깜박인다.
+            setOverlayCursor()
+            return
+        }
         if let toolCursor {
             toolCursor.set()
         } else {
@@ -248,6 +275,16 @@ final class HoverMapView: MKMapView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard isPointerOnMap else {
+            // 지도 위에 겹친 UI 위에서는 도구가 듣지 않는다. 넘어가는 순간 hover 표시와 도구 커서를 걷는다.
+            if wasPointerOnMap {
+                wasPointerOnMap = false
+                onRouteMouseExited?(self)
+                setOverlayCursor()
+            }
+            return
+        }
+        wasPointerOnMap = true
         onRouteMouseMoved?(self, convert(event.locationInWindow, from: nil))
         super.mouseMoved(with: event)
         toolCursor?.set()

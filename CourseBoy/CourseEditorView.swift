@@ -96,6 +96,8 @@ struct CourseEditorView: View {
     @State private var selectedLayerIDs: Set<UUID> = []
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
     @State private var zoomResetToken = 0
+    /// 지도의 전체 보기 버튼을 누를 때마다 올린다. 고도 그래프의 확대 상태는 건드리지 않고 지도만 맞춘다.
+    @State private var mapFitToken = 0
     /// 지도·고도 그래프 클릭이 하는 일(선택·블레이드·줌·경로)과 option·스페이스 키 상태.
     @State private var toolState = CourseEditToolState()
     @State private var keyMonitor = CourseEditKeyMonitor()
@@ -648,7 +650,7 @@ struct CourseEditorView: View {
                             selectedCueID: selectedCueID,
                             rangeSelection: rangeSelection,
                             pinnedDistanceKm: pinnedDistanceKm,
-                            zoomResetToken: zoomResetToken,
+                            zoomResetToken: zoomResetToken &+ mapFitToken,
                             hoverInfo: $hoverInfo,
                             mapStyle: mapStyle.wrappedValue,
                             tileSource: MapFileStore.shared.displayTileSource,
@@ -689,9 +691,10 @@ struct CourseEditorView: View {
                                 splitSectionFromElevation(distanceKm: courseKm)
                             }
                         )
-                        // 지도 도구(장소 검색·큐시트 표시·지도 종류)는 지도 우상단에 모아 둔다.
+                        // 지도 도구(장소 검색·전체 보기·큐시트 표시·지도 종류)는 지도 우상단에 모아 둔다.
                         HStack(spacing: 6) {
                             placeSearchField
+                            MapFitButton { mapFitToken += 1 }
                             CuesheetVisibilityButton(target: .map)
                             MapStylePicker(selection: mapStyle)
                         }

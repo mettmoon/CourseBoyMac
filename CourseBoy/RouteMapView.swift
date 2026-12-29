@@ -450,6 +450,9 @@ struct RouteMapView: View {
 
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
+    /// 전체 보기 버튼을 누를 때마다 올린다.
+    @State private var fitToken = 0
+
     private var routeColor: Binding<RouteColorMode> {
         Binding(
             get: { RouteColorMode(rawValue: routeColorRaw) ?? .solid },
@@ -486,7 +489,7 @@ struct RouteMapView: View {
                 rangeSelection: rangeSelection,
                 pinnedDistanceKm: pinnedDistanceKm,
                 zoomsToRangeSelection: zoomsToRangeSelection,
-                zoomResetToken: zoomResetToken,
+                zoomResetToken: zoomResetToken &+ fitToken,
                 sectionOpacities: sectionOpacities,
                 imageLayers: imageLayers,
                 selectedImageLayerID: selectedImageLayerID.wrappedValue,
@@ -496,11 +499,14 @@ struct RouteMapView: View {
                 routeColorMode: routeColor.wrappedValue,
                 surfaceRuns: surfaceRuns
             )
-            MapStylePicker(
-                selection: mapStyle,
-                routeColor: showsRouteColorMenu ? routeColor : nil
-            )
-                .padding(8)
+            HStack(spacing: 6) {
+                MapFitButton(subject: "경로") { fitToken += 1 }
+                MapStylePicker(
+                    selection: mapStyle,
+                    routeColor: showsRouteColorMenu ? routeColor : nil
+                )
+            }
+            .padding(8)
         }
         .openStreetMapAttribution(shown: mapStyle.wrappedValue == .openStreetMap)
         .overlay(alignment: .top) {

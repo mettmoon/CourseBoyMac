@@ -79,6 +79,32 @@ struct AppliedMapStyle: Equatable {
     var isFlat: Bool
 }
 
+/// 지도 우상단에 띄우는 전체 보기 버튼. 누르면 코스 전체가 지도에 들어오게 카메라를 맞춘다.
+struct MapFitButton: View {
+    /// 무엇을 맞추는지("코스", "경로").
+    var subject: String = "코스"
+    let action: () -> Void
+
+    var body: some View {
+        let helpText = "\(subject) 전체 보기"
+        // 옆의 지도 종류 버튼과 같은 모양으로 둔다.
+        Button(action: action) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(.separator, lineWidth: 0.5)
+        )
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
 /// 지도 우상단에 띄우는 스타일 전환 메뉴. 부모 ZStack 위에 overlay로 사용한다.
 struct MapStylePicker: View {
     @Binding var selection: MapStyleOption

@@ -91,7 +91,7 @@ struct ProjectEditorView: View {
     @State private var keepsRangeOnNextCueChange = false
     @State private var isInspectorPresented = true
     /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간·지점)을 따라 바뀐다.
-    @State private var inspectorTab: CourseInspectorTab = .project
+    @State private var inspectorTab: CourseInspectorTab = .course
     /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
     @State private var selectedLayerIDs: Set<UUID> = []
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
@@ -525,7 +525,7 @@ struct ProjectEditorView: View {
         .padding(16)
     }
 
-    /// 탭(프로젝트·레이어·큐시트·선택 구간·선택 위치)과 고른 탭의 내용.
+    /// 탭(프로젝트·코스·레이어·큐시트·선택 구간·선택 위치)과 고른 탭의 내용.
     private var selectionInspectorPane: some View {
         VStack(spacing: 0) {
             Picker("정보", selection: $inspectorTab) {
@@ -2541,13 +2541,14 @@ private struct CuePointEditSheet: View {
 
 /// 우측 인스펙터의 탭.
 enum CourseInspectorTab: String, CaseIterable, Identifiable {
-    case project, layer, cue, range, point
+    case project, course, layer, cue, range, point
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .project: "프로젝트"
+        case .course: "코스"
         case .layer: "레이어"
         case .cue: "큐시트"
         case .range: "선택 구간"
@@ -2558,7 +2559,8 @@ enum CourseInspectorTab: String, CaseIterable, Identifiable {
     /// 탭에 제목 대신 보여 주는 SF Symbol 이름.
     var systemImage: String {
         switch self {
-        case .project: "map"
+        case .project: "doc.text"
+        case .course: "map"
         case .layer: "square.3.layers.3d"
         case .cue: "signpost.right"
         case .range: "selection.pin.in.out"
@@ -2586,8 +2588,8 @@ private struct CourseInspectorEmptyView: View {
 
 // MARK: - ProjectEditorInspectorView
 
-/// 우측 인스펙터의 프로젝트·레이어·큐시트 탭 내용.
-/// 프로젝트 탭은 프로젝트 개요와 지금 코스의 요약을, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
+/// 우측 인스펙터의 프로젝트·코스·레이어·큐시트 탭 내용.
+/// 프로젝트 탭은 모든 코스가 함께 쓰는 프로젝트 정보를, 코스 탭은 지금 고른 코스의 요약을, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
 /// 큐시트 탭은 고른 큐의 상세 정보와 "수정"·"삭제" 버튼을 보여 준다. 거리는 모두 코스 전체 기준이다.
 private struct ProjectEditorInspectorView: View {
     var tab: CourseInspectorTab
@@ -2609,7 +2611,12 @@ private struct ProjectEditorInspectorView: View {
 
     var body: some View {
         switch tab {
-        case .project, .range, .point:
+        case .project:
+            ScrollView {
+                projectOverview()
+                    .padding(16)
+            }
+        case .course, .range, .point:
             ScrollView {
                 courseOverview()
                     .padding(16)
@@ -2835,8 +2842,32 @@ private struct ProjectEditorInspectorView: View {
         "\(Int((value * 100).rounded()))%"
     }
 
-    // MARK: 프로젝트 탭
+    // MARK: 프로젝트·코스 탭
 
+    /// 프로젝트 탭: 코스와 상관없이 프로젝트가 가진 것.
+    @ViewBuilder
+    private func projectOverview() -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("프로젝트 개요")
+                .font(.title3.weight(.semibold))
+
+            section(title: "기본 정보", icon: "doc.text") {
+                infoRow("생성일", value: formatDate(project.createdAt))
+                infoRow("파일 경로", value: displayText(project.sourceFilePath))
+                infoRow("출처 Route ID", value: displayText(project.sourceRouteID))
+            }
+
+            section(title: "구성", icon: "square.3.layers.3d") {
+                infoRow("코스", value: formatCount(draft.courses.count))
+                infoRow("섹션", value: formatCount(draft.sections.count))
+                infoRow("이미지", value: formatCount(draft.imageLayers.count))
+                infoRow("경유지", value: formatCount(draft.sections.reduce(0) { $0 + $1.routePoints.count }))
+                infoRow("트랙 구간", value: formatCount(draft.sections.reduce(0) { $0 + $1.legs.count }))
+            }
+        }
+    }
+
+    /// 코스 탭: 지금 고른 코스(코스에 넣은 섹션을 이은 경로)의 요약.
     @ViewBuilder
     private func courseOverview() -> some View {
         let pts = trackPoints
@@ -2848,17 +2879,11 @@ private struct ProjectEditorInspectorView: View {
         let totalLoss = courseIndices.reduce(0) { $0 + draft.elevationLossM(forSectionAt: $1) }
 
         VStack(alignment: .leading, spacing: 20) {
-            Text("프로젝트 개요")
+            Text(draft.currentCourseName)
                 .font(.title3.weight(.semibold))
-
-            section(title: "기본 정보", icon: "doc.text") {
-                infoRow("생성일", value: formatDate(project.createdAt))
-                infoRow("파일 경로", value: displayText(project.sourceFilePath))
-                infoRow("출처 Route ID", value: displayText(project.sourceRouteID))
-            }
+                .lineLimit(2)
 
             section(title: "주행 요약", icon: "speedometer") {
-                infoRow("코스", value: draft.currentCourseName)
                 infoRow("총 거리", value: formatRouteDistance(totalKm))
                 infoRow("획득고도", value: formatEle(elevation.hasData ? totalGain : nil), valueColor: .red)
                 infoRow("누적 하강", value: formatEle(elevation.hasData ? totalLoss : nil), valueColor: .blue)
@@ -2880,9 +2905,7 @@ private struct ProjectEditorInspectorView: View {
             }
 
             section(title: "경로 구성", icon: "point.3.connected.trianglepath.dotted") {
-                infoRow("섹션", value: formatCount(draft.sections.count))
-                infoRow("경유지", value: formatCount(draft.sections.reduce(0) { $0 + $1.routePoints.count }))
-                infoRow("트랙 구간", value: formatCount(draft.sections.reduce(0) { $0 + $1.legs.count }))
+                infoRow("섹션", value: "\(formatCount(courseIndices.count)) / \(formatCount(draft.sections.count))")
                 infoRow("트랙 포인트", value: formatCount(pts.count))
                 infoRow("고도 데이터", value: elevation.hasData ? "있음" : "없음")
             }

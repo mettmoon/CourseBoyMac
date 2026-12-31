@@ -7,7 +7,7 @@ extension UTType {
 }
 
 struct CourseExportOptions {
-    /// 파일 안에 적히는 코스 제목. 저장 패널에서 고쳐 쓸 수 있고, 편집 중인 코스의 제목은 바뀌지 않는다.
+    /// 파일 안에 적히는 코스 제목. 저장 패널에서 고쳐 쓸 수 있고, 편집 중인 프로젝트의 제목은 바뀌지 않는다.
     var title: String
     /// TCX에서만 쓴다.
     var usesNameAsNotes: Bool = false

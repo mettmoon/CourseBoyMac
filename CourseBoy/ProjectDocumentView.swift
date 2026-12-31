@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 import CourseBoyKit
 
-struct CourseDocumentView: View {
-    @ObservedObject var document: CourseDocument
+struct ProjectDocumentView: View {
+    @ObservedObject var document: ProjectDocument
     var container: AppContainer
     var fileURL: URL?
 
@@ -16,15 +16,15 @@ struct CourseDocumentView: View {
 
     var body: some View {
         // 보기와 편집이 한 화면이다. 바꾼 내용은 곧바로 문서에 반영되고 실행 취소할 수 있다.
-        CourseEditorView(
-            course: document.course,
+        ProjectEditorView(
+            project: document.project,
             draft: document.editor,
             selectedImageLayerID: $selectedImageLayerID,
             onShare: { showingShare = true },
             onShow3D: { showing3D = true }
         )
-        .navigationTitle(document.course.title)
-        .navigationSubtitle("코스")
+        .navigationTitle(document.project.title)
+        .navigationSubtitle("프로젝트")
         .onAppear {
             closeWelcomeWindows()
             registerRecentCourseIfNeeded()
@@ -34,24 +34,24 @@ struct CourseDocumentView: View {
             registerRecentCourseIfNeeded()
         }
         .sheet(isPresented: $showing3D) {
-            Course3DPreview(course: document.course)
+            Course3DPreview(project: document.project)
         }
         .sheet(isPresented: $showingShare) {
-            CourseShareView(course: document.course)
+            CourseShareView(project: document.project)
         }
         .focusedSceneValue(
             \.courseCommandHandler,
             CourseCommandHandler(
                 share: { showingShare = true },
                 copySegmentInfo: { copySegmentInfoToPasteboard() },
-                canShare: !document.course.allTrackPoints.isEmpty,
-                canCopySegmentInfo: !document.course.segmentSnapshots.isEmpty
+                canShare: !document.project.allTrackPoints.isEmpty,
+                canCopySegmentInfo: !document.project.segmentSnapshots.isEmpty
             )
         )
     }
 
     private func copySegmentInfoToPasteboard() {
-        let text = document.course.segmentClipboardText
+        let text = document.project.segmentClipboardText
         guard !text.isEmpty else { NSSound.beep(); return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -62,7 +62,7 @@ struct CourseDocumentView: View {
 
     private func registerRecentCourseIfNeeded() {
         guard let fileURL,
-              let normalizedURL = CourseDocument.normalizedReadableFileURL(fileURL),
+              let normalizedURL = ProjectDocument.normalizedReadableFileURL(fileURL),
               normalizedURL != registeredRecentFileURL
         else { return }
 
@@ -74,7 +74,7 @@ struct CourseDocumentView: View {
     /// 저장하지 않은 새 csb 문서로 바꾼다. 그래야 저장할 때 원본을 덮어쓰지 않고 csb 저장 창이 뜬다.
     private func detachFromImportedSourceFileIfNeeded() {
         guard let fileURL,
-              let sourceURL = CourseDocument.normalizedReadableFileURL(fileURL),
+              let sourceURL = ProjectDocument.normalizedReadableFileURL(fileURL),
               CourseImportFileCoder.readableFilenameExtensions.contains(sourceURL.pathExtension.lowercased())
         else { return }
 
@@ -85,12 +85,12 @@ struct CourseDocumentView: View {
             }) else { return }
 
             nsDocument.fileURL = nil
-            nsDocument.fileType = UTType.coursePlan.identifier
+            nsDocument.fileType = UTType.courseBoyProject.identifier
             nsDocument.fileModificationDate = nil
             nsDocument.displayName = sourceURL.deletingPathExtension().lastPathComponent
 
             // 원본과 끊긴 문서는 파일도 자동저장본도 없어서, 그대로 앱이 종료되면 다시 열 때 창만 복원되고
-            // 내용은 빈 코스가 된다. 자동저장본을 미리 만들어 두어 코스가 그대로 복원되게 한다.
+            // 내용은 빈 프로젝트가 된다. 자동저장본을 미리 만들어 두어 프로젝트가 그대로 복원되게 한다.
             // 변경이 없는 문서는 자동저장이 아무 일도 하지 않으므로 변경된 것으로 표시한 뒤 저장하고,
             // 편집 없이 창을 닫을 때 저장 여부를 묻지 않도록 저장이 끝나면 표시를 되돌린다.
             nsDocument.updateChangeCount(.changeDone)
@@ -115,16 +115,16 @@ struct CourseDocumentView: View {
 }
 
 private struct Course3DPreview: View {
-    @ObservedObject var course: CourseRecord
+    @ObservedObject var project: ProjectRecord
 
     var body: some View {
-        let pts = course.allTrackPoints
+        let pts = project.allTrackPoints
         Group {
             if pts.isEmpty {
                 ContentUnavailableView {
                     Label("경로 데이터 없음", systemImage: "mountain.2")
                 } description: {
-                    Text("이 코스에는 아직 경로 데이터가 없습니다.")
+                    Text("이 프로젝트에는 아직 경로 데이터가 없습니다.")
                 }
             } else {
                 Route3DView(trackPoints: pts)

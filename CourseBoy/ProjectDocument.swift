@@ -4,22 +4,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let coursePlan = UTType(exportedAs: "com.wejoapps.courseboy.course-plan", conformingTo: .xml)
-    static var coursePlanFileExtension: UTType {
-        UTType(filenameExtension: "csb", conformingTo: .xml) ?? .coursePlan
+    static let courseBoyProject = UTType(exportedAs: "com.wejoapps.courseboy.project-plan", conformingTo: .xml)
+    static var projectFileExtension: UTType {
+        UTType(filenameExtension: "csb", conformingTo: .xml) ?? .courseBoyProject
     }
 }
 
-final class CourseDocument: ReferenceFileDocument, @unchecked Sendable {
+final class ProjectDocument: ReferenceFileDocument, @unchecked Sendable {
     typealias Snapshot = Data
 
     static let readableFilenameExtensions = ["csb", "tcx", "gpx"]
-    static let coursePlanFilenameExtensions = ["csb"]
+    static let projectFilenameExtensions = ["csb"]
 
     static var readableContentTypes: [UTType] {
-        [.coursePlan, .coursePlanFileExtension, .tcx, .gpx, .xmlGPX]
+        [.courseBoyProject, .projectFileExtension, .tcx, .gpx, .xmlGPX]
     }
-    static var writableContentTypes: [UTType] { [.coursePlan] }
+    static var writableContentTypes: [UTType] { [.courseBoyProject] }
 
     static func normalizedReadableFileURL(_ url: URL) -> URL? {
         normalizedFileURL(url, allowedExtensions: readableFilenameExtensions)
@@ -39,19 +39,19 @@ final class CourseDocument: ReferenceFileDocument, @unchecked Sendable {
         return fileURL.standardizedFileURL
     }
 
-    @Published var course: CourseRecord {
-        didSet { observeCourse() }
+    @Published var project: ProjectRecord {
+        didSet { observeProject() }
     }
 
-    private var courseCancellable: AnyCancellable?
+    private var projectCancellable: AnyCancellable?
 
-    /// 이 문서의 편집 상태. 섹션·제목을 바꾸면 곧바로 `course`에 반영하고 문서의 실행 취소에 올린다.
+    /// 이 문서의 편집 상태. 섹션·제목을 바꾸면 곧바로 `project`에 반영하고 문서의 실행 취소에 올린다.
     /// 문서와 수명이 같아야 실행 취소 기록이 창을 다시 그려도 끊기지 않는다.
-    private(set) lazy var editor = CourseEditorDraft(from: course)
+    private(set) lazy var editor = ProjectEditorDraft(from: project)
 
-    init(course: CourseRecord = CourseRecord(title: "새 코스")) {
-        self.course = course
-        observeCourse()
+    init(project: ProjectRecord = ProjectRecord(title: "새 프로젝트")) {
+        self.project = project
+        observeProject()
     }
 
     required init(configuration: ReadConfiguration) throws {
@@ -65,26 +65,26 @@ final class CourseDocument: ReferenceFileDocument, @unchecked Sendable {
         let contentType = configuration.contentType
 
         if ext == "tcx" || contentType.conforms(to: .tcx) {
-            course = try CourseTCXFileCoder.makeRecord(from: data, fallbackTitle: fallbackTitle, sourceFilePath: nil)
+            project = try CourseTCXFileCoder.makeRecord(from: data, fallbackTitle: fallbackTitle, sourceFilePath: nil)
         } else if ext == "gpx" || contentType.conforms(to: .gpx) || contentType.conforms(to: .xmlGPX) {
-            course = try CourseGPXFileCoder.makeRecord(from: data, fallbackTitle: fallbackTitle, sourceFilePath: nil)
+            project = try CourseGPXFileCoder.makeRecord(from: data, fallbackTitle: fallbackTitle, sourceFilePath: nil)
         } else {
-            course = try CoursePlanFileCoder.makeRecord(from: data)
+            project = try ProjectFileCoder.makeRecord(from: data)
         }
 
-        observeCourse()
+        observeProject()
     }
 
     func snapshot(contentType: UTType) throws -> Data {
-        try CoursePlanFileCoder.data(from: course)
+        try ProjectFileCoder.data(from: project)
     }
 
     func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: snapshot)
     }
 
-    private func observeCourse() {
-        courseCancellable = course.objectWillChange.sink { [weak self] _ in
+    private func observeProject() {
+        projectCancellable = project.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }

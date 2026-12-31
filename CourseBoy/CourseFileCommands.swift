@@ -37,8 +37,8 @@ struct CourseFileCommands: Commands {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
-            let course = try CourseImportFileCoder.makeRecord(from: url)
-            let document = CourseDocument(course: course)
+            let project = try CourseImportFileCoder.makeRecord(from: url)
+            let document = ProjectDocument(project: project)
             newDocument { document }
         } catch {
             showError("TCX/GPX 파일을 불러올 수 없습니다.", detail: error.localizedDescription)

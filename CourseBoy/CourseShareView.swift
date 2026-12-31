@@ -20,17 +20,17 @@ final class CourseShareViewModel: ObservableObject {
     private var previewTask: Task<Void, Never>?
     private var surfaceTask: Task<Void, Never>?
 
-    init(course: CourseRecord) {
-        let snapshot = CourseShareSnapshot(course: course)
+    init(project: ProjectRecord) {
+        let snapshot = CourseShareSnapshot(project: project)
         self.snapshot = snapshot
         var options = CourseShareOptions()
         if !snapshot.hasElevation {
             options.outputMode = .mapOnly
         }
-        // 경로 색은 섹션마다 고른 방식으로, 노면 표시는 코스 화면 설정으로 시작한다. 여기서 바꿔도 코스는 그대로 둔다.
+        // 경로 색은 섹션마다 고른 방식으로, 노면 표시는 프로젝트 화면 설정으로 시작한다. 여기서 바꿔도 프로젝트는 그대로 둔다.
         options.showsMapSurface = RouteColorMode.storedShowsSurface
         self.options = options
-        loadSurface(course.allTrackPoints)
+        loadSurface(project.allTrackPoints)
     }
 
     deinit {
@@ -140,8 +140,8 @@ struct CourseShareView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: CourseShareViewModel
 
-    init(course: CourseRecord) {
-        _model = StateObject(wrappedValue: CourseShareViewModel(course: course))
+    init(project: ProjectRecord) {
+        _model = StateObject(wrappedValue: CourseShareViewModel(project: project))
     }
 
     var body: some View {

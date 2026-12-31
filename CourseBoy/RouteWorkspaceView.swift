@@ -286,13 +286,13 @@ struct RouteWorkspaceView: View {
         let pts = tcxCourse.trackPoints
         guard !pts.isEmpty else { NSSound.beep(); return }
 
-        let newCourse = CourseRecord(title: route.title, sourceRouteID: route.id)
-        newCourse.segmentSnapshots = selectedSegments.map(CourseSegmentSnapshot.init(segment:))
-        newCourse.routePoints = [
+        let newProject = ProjectRecord(title: route.title, sourceRouteID: route.id)
+        newProject.segmentSnapshots = selectedSegments.map(CourseSegmentSnapshot.init(segment:))
+        newProject.routePoints = [
             CourseRoutePoint(lat: pts.first!.lat, lon: pts.first!.lon),
             CourseRoutePoint(lat: pts.last!.lat, lon: pts.last!.lon),
         ]
-        newCourse.trackSegments = [pts.map { TrackPointCodable($0) }]
+        newProject.trackSegments = [pts.map { TrackPointCodable($0) }]
 
         let cuesheetResult = Cuesheet.makeEntries(
             trackPoints: pts,
@@ -300,7 +300,7 @@ struct RouteWorkspaceView: View {
             minCategory: nil,
             includedSegmentIDs: Set(selectedSegments.map(\.segmentID))
         )
-        newCourse.cuePoints = cuesheetResult.entries.map { entry in
+        newProject.cuePoints = cuesheetResult.entries.map { entry in
             let displayName: String
             if entry.isStart {
                 let meta = [Classification.normalizeDistanceText(entry.dist), Classification.formatGrade(entry.grade)]
@@ -318,7 +318,7 @@ struct RouteWorkspaceView: View {
             )
         }
 
-        newDocument { CourseDocument(course: newCourse) }
+        newDocument { ProjectDocument(project: newProject) }
         dismiss()
     }
 }

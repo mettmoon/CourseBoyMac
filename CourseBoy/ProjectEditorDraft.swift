@@ -1,11 +1,11 @@
 import Foundation
 import CourseBoyKit
 
-/// 코스 창의 편집 상태. 문서(`CourseRecord`)의 섹션·이미지 레이어·레이어 순서·제목을 들고 편집하며,
+/// 프로젝트 창의 편집 상태. 문서(`ProjectRecord`)의 섹션·이미지 레이어·레이어 순서·제목을 들고 편집하며,
 /// 바꿀 때마다 곧바로 문서에 반영하고 문서의 실행 취소에 올린다(저장·취소 단계가 없다).
 /// 모든 변경은 snapshot 기반 undo/redo를 지원한다.
 @Observable
-final class CourseEditorDraft {
+final class ProjectEditorDraft {
     /// 바뀌면 코스 전체 기준으로 미리 계산해 둔 값을 버린다.
     var sections: [CourseSection] {
         didSet {
@@ -32,7 +32,7 @@ final class CourseEditorDraft {
     /// 섹션과 이미지를 섞은 레이어 순서. 앞쪽일수록 지도에서 위에 그린다.
     /// 섹션끼리의 순서는 `sections` 순서(주행 순서)와 같다.
     var layerIDs: [UUID] {
-        CourseRecord.normalizedLayerOrder(
+        ProjectRecord.normalizedLayerOrder(
             layerOrder,
             sectionIDs: sections.map(\.id),
             imageIDs: imageLayers.map(\.id)
@@ -58,8 +58,8 @@ final class CourseEditorDraft {
     var trackSegments: [[TrackPointCodable]] { sections[selectedSectionIndex].legs.map(\.trackPoints) }
     var cuePoints: [CourseCuePoint] { sections[selectedSectionIndex].cuePoints }
 
-    /// 변경을 반영할 문서의 코스.
-    @ObservationIgnored private weak var course: CourseRecord?
+    /// 변경을 반영할 문서의 프로젝트.
+    @ObservationIgnored private weak var project: ProjectRecord?
 
     /// 문서의 실행 취소 관리자. 창이 뜨면 넣어 준다.
     @ObservationIgnored var undoManager: UndoManager? {
@@ -80,21 +80,21 @@ final class CourseEditorDraft {
         undoManager?.removeAllActions(withTarget: self)
     }
 
-    init(from course: CourseRecord) {
-        self.course = course
-        var initialSections = course.sections.isEmpty ? [CourseSection()] : course.sections
+    init(from project: ProjectRecord) {
+        self.project = project
+        var initialSections = project.sections.isEmpty ? [CourseSection()] : project.sections
         for index in initialSections.indices {
             initialSections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         }
         Self.assignMissingColors(in: &initialSections)
         sections = initialSections
         selectedSectionID = initialSections[0].id
-        title = course.title
-        imageLayers = course.imageLayers
-        layerOrder = CourseRecord.normalizedLayerOrder(
-            course.layerOrder,
+        title = project.title
+        imageLayers = project.imageLayers
+        layerOrder = ProjectRecord.normalizedLayerOrder(
+            project.layerOrder,
             sectionIDs: initialSections.map(\.id),
-            imageIDs: course.imageLayers.map(\.id)
+            imageIDs: project.imageLayers.map(\.id)
         )
     }
 
@@ -168,15 +168,15 @@ final class CourseEditorDraft {
 
     // MARK: - 문서 반영
 
-    /// 지금 상태를 문서의 코스에 반영한다. 창 제목·공유 이미지·3D·파일 저장이 모두 이 값을 읽는다.
+    /// 지금 상태를 문서의 프로젝트에 반영한다. 창 제목·공유 이미지·3D·파일 저장이 모두 이 값을 읽는다.
     private func syncToCourse() {
-        guard let course else { return }
-        if course.sections != sections { course.sections = sections }
-        if course.imageLayers != imageLayers { course.imageLayers = imageLayers }
+        guard let project else { return }
+        if project.sections != sections { project.sections = sections }
+        if project.imageLayers != imageLayers { project.imageLayers = imageLayers }
         let ids = layerIDs
         if layerOrder != ids { layerOrder = ids }
-        if course.layerOrder != ids { course.layerOrder = ids }
-        if hasValidTitle, course.title != normalizedTitle { course.title = normalizedTitle }
+        if project.layerOrder != ids { project.layerOrder = ids }
+        if hasValidTitle, project.title != normalizedTitle { project.title = normalizedTitle }
     }
 
     // MARK: - Snapshot undo
@@ -242,7 +242,7 @@ final class CourseEditorDraft {
         guard newTitle != title else { return }
         let old = takeSnapshot()
         title = newTitle
-        registerUndo(before: old, actionName: "코스 제목 변경")
+        registerUndo(before: old, actionName: "프로젝트 제목 변경")
     }
 
     // MARK: - RoutePoint 변경
@@ -435,7 +435,7 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 색 변경", coalescingKey: "color:\(id)")
     }
 
-    /// 섹션 선을 칠하는 방식(단일색상·경사도)을 바꾼다. 코스에 저장된다.
+    /// 섹션 선을 칠하는 방식(단일색상·경사도)을 바꾼다. 프로젝트에 저장된다.
     func setSectionColorMode(_ id: UUID, mode: RouteColorMode) {
         guard let index = sections.firstIndex(where: { $0.id == id }),
               sections[index].colorMode != mode else { return }
@@ -444,7 +444,7 @@ final class CourseEditorDraft {
         registerUndo(before: old, actionName: "섹션 경로 색 방식 변경")
     }
 
-    /// 섹션 선의 불투명도를 바꾼다. 코스에 저장된다.
+    /// 섹션 선의 불투명도를 바꾼다. 프로젝트에 저장된다.
     func setSectionOpacity(_ id: UUID, opacity: Double) {
         let value = CourseSection.clampedOpacity(opacity)
         guard let index = sections.firstIndex(where: { $0.id == id }),

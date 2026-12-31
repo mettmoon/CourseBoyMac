@@ -7,7 +7,7 @@ extension FocusedValues {
     @Entry var courseFileCommandHandler: CourseFileCommandHandler? = nil
     @Entry var courseElevationCommandHandler: CourseElevationCommandHandler? = nil
     @Entry var courseSectionCommandHandler: CourseSectionCommandHandler? = nil
-    /// 코스 창의 편집 도구 상태. 도구 메뉴가 읽고 바꾼다.
+    /// 프로젝트 창의 편집 도구 상태. 도구 메뉴가 읽고 바꾼다.
     @Entry var courseEditToolState: CourseEditToolState? = nil
     @Entry var createCourseAction: (() -> Void)? = nil
     @Entry var addRouteAction: (() -> Void)? = nil
@@ -37,14 +37,14 @@ struct CourseFileCommandHandler {
     var canExport: Bool
 }
 
-/// 코스 창이 넣는 '고도 새로고침' 동작. 코스 전체의 고도를 다시 받는다.
+/// 프로젝트 창이 넣는 '고도 새로고침' 동작. 코스 전체의 고도를 다시 받는다.
 struct CourseElevationCommandHandler {
     var refresh: (ElevationSource) -> Void
     /// 경로가 있고 새로고침 중이 아닐 때만 켠다.
     var canRefresh: Bool
 }
 
-/// 코스 창이 넣는 섹션 메뉴 동작. 코스에 저장된다.
+/// 프로젝트 창이 넣는 섹션 메뉴 동작. 프로젝트에 저장된다.
 struct CourseSectionCommandHandler {
     /// 모든 섹션의 선 색을 한 가지("#RRGGBB")로 맞춘다.
     var setAllColors: (String) -> Void

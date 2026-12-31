@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// 코스 화면 지도·고도 그래프에서 클릭이 하는 일을 정하는 도구. 한 번에 하나만 고른다.
+/// 프로젝트 화면 지도·고도 그래프에서 클릭이 하는 일을 정하는 도구. 한 번에 하나만 고른다.
 enum CourseEditTool: String, CaseIterable, Identifiable {
     /// 경로 위 클릭은 섹션 고르기와 지점 고정, 빈 곳 클릭은 선택 해제만 한다.
     case selection

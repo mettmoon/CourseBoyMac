@@ -390,7 +390,7 @@ private enum CourseShareMapRenderer {
         }
     }
 
-    /// 코스 화면 지도와 같은 색 규칙(섹션마다 경사도·단일색상)으로 코스 선을 칠한다. 겹치는 순서는 섹션 순서대로라 뒤쪽 섹션이 위에 온다.
+    /// 프로젝트 화면 지도와 같은 색 규칙(섹션마다 경사도·단일색상)으로 코스 선을 칠한다. 겹치는 순서는 섹션 순서대로라 뒤쪽 섹션이 위에 온다.
     /// `colorMode`가 nil이면 섹션마다 고른 방식으로 칠한다.
     private static func drawRoute(
         snapshot: CourseShareSnapshot,
@@ -451,7 +451,7 @@ private enum CourseShareMapRenderer {
             path.stroke()
         }
 
-        // 노면 표시를 켰으면 비포장 구간 한가운데에 흰 점선을 긋는다(코스 화면 지도와 같다).
+        // 노면 표시를 켰으면 비포장 구간 한가운데에 흰 점선을 긋는다(프로젝트 화면 지도와 같다).
         guard showsSurface else { return }
         let unpavedRanges = snapshot.unpavedRangesKm
         guard !unpavedRanges.isEmpty else { return }
@@ -962,7 +962,7 @@ private enum CourseShareElevationRenderer {
         }
     }
 
-    /// 코스 화면 고도 그래프와 같은 규칙으로 경사도 면을 칠하고 고도 선을 긋는다.
+    /// 프로젝트 화면 고도 그래프와 같은 규칙으로 경사도 면을 칠하고 고도 선을 긋는다.
     /// 가까운 포인트는 합쳐 그 구간의 평균 경사로 칠하고, 비포장 구간의 선은 점선으로 긋는다.
     private static func drawElevationProfile(
         sectionTrackPoints: [[TrackPoint]],
@@ -982,7 +982,7 @@ private enum CourseShareElevationRenderer {
             return plotRect.minY + CGFloat(ratio) * plotRect.height
         }
 
-        // 코스 화면의 2pt 간격과 비슷한 촘촘함이 되도록 그래프 폭에 맞춘다.
+        // 프로젝트 화면의 2pt 간격과 비슷한 촘촘함이 되도록 그래프 폭에 맞춘다.
         let minimumSegmentWidth = max(1, plotRect.width / 450)
         let samples = RouteGradeColoring.gradeSamples(sectionTrackPoints.flatMap { $0 })
         func segmentGrade(from start: Int, to end: Int) -> Double {
@@ -1062,7 +1062,7 @@ private enum CourseShareElevationRenderer {
         profileLine.lineWidth = lineWidth
         lineColor.setStroke()
 
-        // 노면을 알 수 없는 구간에는 선을 긋지 않는다(코스 화면 고도 그래프와 같다). 경사도 면은 그대로 칠한다.
+        // 노면을 알 수 없는 구간에는 선을 긋지 않는다(프로젝트 화면 고도 그래프와 같다). 경사도 면은 그대로 칠한다.
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         if !unknownRects.isEmpty {
@@ -1097,7 +1097,7 @@ private enum CourseShareElevationRenderer {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// 섹션이 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다(코스 화면과 같다).
+    /// 섹션이 둘 이상이면 그래프 바닥에 섹션 색 띠를 그린다(프로젝트 화면과 같다).
     /// 띠 사이를 띄워 섹션이 어디서 나뉘는지 보여 준다.
     private static func drawSectionBands(
         snapshot: CourseShareSnapshot,

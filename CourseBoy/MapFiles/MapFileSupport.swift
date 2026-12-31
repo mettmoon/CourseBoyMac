@@ -24,7 +24,7 @@ extension CourseSurfacePoint {
     }
 }
 
-/// 코스 화면이 그릴 노면 정보의 상태. 노면 소스를 고르지 않았으면 이 값 자체가 nil이다.
+/// 프로젝트 화면이 그릴 노면 정보의 상태. 노면 소스를 고르지 않았으면 이 값 자체가 nil이다.
 enum CourseSurfaceStatus: Equatable {
     case loading
     case ready(CourseSurfaceAnalysis)
@@ -131,13 +131,13 @@ struct SurfaceShareBar: View {
 
 // MARK: - 경로 색
 
-/// 지도에서 코스 선을 칠하는 방식. 코스 화면에서는 섹션(레이어)마다 따로 정해 코스에 저장하고,
+/// 지도에서 코스 선을 칠하는 방식. 프로젝트 화면에서는 섹션(레이어)마다 따로 정해 프로젝트에 저장하고,
 /// 섹션이 없는 경로·세그먼트 화면에서는 앱 설정 하나로 정한다.
 /// 비포장 구간의 점선(노면 표시)은 방식과 따로 켜고 끈다.
 enum RouteColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
     /// 순간 경사도에 따라 칠한다.
     case grade
-    /// 한 가지 색으로 칠한다(기본). 코스 화면에서는 섹션마다 고른 색이다.
+    /// 한 가지 색으로 칠한다(기본). 프로젝트 화면에서는 섹션마다 고른 색이다.
     case solid
 
     var id: String { rawValue }

@@ -62,14 +62,14 @@ func cuePointGlyph(for value: String) -> CuePointGlyph {
     }
 }
 
-// MARK: - CourseEditorView
+// MARK: - ProjectEditorView
 
-/// 코스 창의 화면. 보기와 편집이 한 화면이다.
-/// 바꾼 내용은 곧바로 문서에 반영되고(`CourseEditorDraft`), 문서의 실행 취소·저장을 그대로 쓴다.
-struct CourseEditorView: View {
-    @ObservedObject var course: CourseRecord
+/// 프로젝트 창의 화면. 보기와 편집이 한 화면이다.
+/// 바꾼 내용은 곧바로 문서에 반영되고(`ProjectEditorDraft`), 문서의 실행 취소·저장을 그대로 쓴다.
+struct ProjectEditorView: View {
+    @ObservedObject var project: ProjectRecord
     /// 문서가 들고 있는 편집 상태.
-    var draft: CourseEditorDraft
+    var draft: ProjectEditorDraft
     /// 지도에서 직접 조절하고 있는 이미지 레이어.
     @Binding var selectedImageLayerID: UUID?
     var onShare: () -> Void = {}
@@ -203,7 +203,7 @@ struct CourseEditorView: View {
         // 좌(사이드바)·우(인스펙터)를 같은 단계에 두어 둘 다 창 전체 높이 패널로 접히게 한다.
         // 창 툴바는 실행 취소·공유·3D만 맡고, 가운데 컬럼에는 지도·편집 도구 막대·고도표를 둔다.
         NavigationSplitView {
-            CourseEditorCuesheetSidebar(
+            ProjectEditorCuesheetSidebar(
                 draft: draft,
                 selectedImageLayerID: $selectedImageLayerID,
                 hasSurface: canShowSurface,
@@ -548,9 +548,9 @@ struct CourseEditorView: View {
             } else if inspectorTab == .point {
                 pointInspectorPane
             } else {
-                CourseEditorInspectorView(
+                ProjectEditorInspectorView(
                     tab: inspectorTab,
-                    course: course,
+                    project: project,
                     draft: draft,
                     selectedCueIDs: selectedCueIDs,
                     selectedLayerIDs: selectedLayerIDs,
@@ -1085,7 +1085,7 @@ struct CourseEditorView: View {
     /// 노면 정보가 있으면 저장 패널에서 비포장 구간의 밀도를 따로 고를 수 있다.
     private var hasExportSurface: Bool { surfaceStatus?.analysis != nil }
 
-    /// 저장 패널에서 고른 밀도로 덜어낸 섹션별 트랙. 편집 중인 코스는 바뀌지 않는다.
+    /// 저장 패널에서 고른 밀도로 덜어낸 섹션별 트랙. 편집 중인 프로젝트는 바뀌지 않는다.
     private func exportTracks(_ simplification: CourseExportSimplification) -> [[TrackPoint]] {
         CourseTrackSimplifier.simplify(
             tracks: draft.allCourseSectionTrackPoints,
@@ -1406,7 +1406,7 @@ private struct RouteEnginePicker: View {
     }
 }
 
-// MARK: - CourseEditorCuesheetSidebar
+// MARK: - ProjectEditorCuesheetSidebar
 
 /// 좌측 사이드바의 탭.
 private enum CourseSidebarTab: String, CaseIterable, Identifiable {
@@ -1430,11 +1430,11 @@ private enum CourseSidebarTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// 코스 창 좌측 사이드바.
+/// 프로젝트 창 좌측 사이드바.
 /// 우측 인스펙터처럼 탭으로 나뉜다: 레이어 목록(섹션과 지도에 까는 이미지)과 큐시트.
 /// 큐시트는 코스에 넣은 모든 섹션의 큐를 코스 거리 순서로 보여 준다.
-private struct CourseEditorCuesheetSidebar: View {
-    var draft: CourseEditorDraft
+private struct ProjectEditorCuesheetSidebar: View {
+    var draft: ProjectEditorDraft
     /// 지도에서 조절 중인 이미지.
     @Binding var selectedImageLayerID: UUID?
     /// 코스에 노면 정보가 있는지. 있어야 노면 표시를 켤 수 있다.
@@ -1459,7 +1459,7 @@ private struct CourseEditorCuesheetSidebar: View {
     /// 섹션을 합칠 때 사이를 경로로 이을지. 마지막으로 고른 값을 기억한다.
     @AppStorage("sectionMerge.routesGaps") private var mergeRoutesGaps = false
 
-    /// 경로 색 설정. 모든 코스 창이 함께 쓴다.
+    /// 경로 색 설정. 모든 프로젝트 창이 함께 쓴다.
     @AppStorage(RouteColorMode.showsSurfaceStorageKey) private var showsSurface = false
 
     @State private var tab: CourseSidebarTab = .layer
@@ -1555,7 +1555,7 @@ private struct CourseEditorCuesheetSidebar: View {
                     ForEach(draft.allCourseCueGroups) { group in
                         Section {
                             ForEach(group.cues) { cue in
-                                CourseEditorCuePointListRow(
+                                ProjectEditorCuePointListRow(
                                     cue: cue,
                                     progress: elevationProgress.stats(at: draft.courseTrackIndex(for: cue)),
                                     onEdit: { onEditCue(cue.id) },
@@ -1806,7 +1806,7 @@ private struct CourseEditorCuesheetSidebar: View {
             .help(section.isHidden ? "섹션 보이기" : "섹션 가리기(코스에서도 빠짐)")
 
             // 경로 색 바. 색 방식(단일색상·경사도)은 섹션마다 정한다. 경사도 방식은 색을 고를 수 없고 투명도만 바꾼다.
-            // 색 방식·색·투명도는 코스에 저장된다.
+            // 색 방식·색·투명도는 프로젝트에 저장된다.
             RouteLineStyleButton(
                 mode: sectionColorModeBinding(for: section),
                 showsSurface: hasSurface ? $showsSurface : nil,
@@ -2151,7 +2151,7 @@ private struct CourseEditorCuesheetSidebar: View {
         updateImageLayer(updated, "이미지 다시 연결", nil)
     }
 
-    /// 섹션 행의 색 방식(단일색상·경사도). 고르면 코스에 저장된다.
+    /// 섹션 행의 색 방식(단일색상·경사도). 고르면 프로젝트에 저장된다.
     private func sectionColorModeBinding(for section: CourseSection) -> Binding<RouteColorMode> {
         Binding(
             get: { section.colorMode },
@@ -2159,7 +2159,7 @@ private struct CourseEditorCuesheetSidebar: View {
         )
     }
 
-    /// 섹션 행의 색. 고르면 코스에 저장된다.
+    /// 섹션 행의 색. 고르면 프로젝트에 저장된다.
     private func sectionColorBinding(for section: CourseSection) -> Binding<Color> {
         Binding(
             get: { Color(nsColor: SectionPalette.nsColor(section.colorHex)) },
@@ -2171,7 +2171,7 @@ private struct CourseEditorCuesheetSidebar: View {
         draft.setSectionColor(id, hex: hex)
     }
 
-    /// 섹션 선의 투명도. 바꾸면 코스에 저장된다.
+    /// 섹션 선의 투명도. 바꾸면 프로젝트에 저장된다.
     private func sectionOpacityBinding(for section: CourseSection) -> Binding<Double> {
         Binding(
             get: { section.opacity },
@@ -2258,9 +2258,9 @@ private struct CourseEditorCuesheetSidebar: View {
 
 }
 
-// MARK: - CourseEditorCuePointListRow
+// MARK: - ProjectEditorCuePointListRow
 
-private struct CourseEditorCuePointListRow: View {
+private struct ProjectEditorCuePointListRow: View {
     var cue: CourseCuePoint
     var progress: RouteElevationProgressStats?
     var onEdit: () -> Void
@@ -2327,7 +2327,7 @@ private struct CourseEditorCuePointListRow: View {
 
 /// 큐시트 목록에서 레이어(섹션)가 바뀌는 자리에 두는 머리글. 섹션 색 막대와 이름, 큐 개수를 보인다.
 private struct CuesheetLayerHeader: View {
-    var group: CourseEditorDraft.CueGroup
+    var group: ProjectEditorDraft.CueGroup
 
     var body: some View {
         HStack(spacing: 6) {
@@ -2531,15 +2531,15 @@ private struct CourseInspectorEmptyView: View {
     }
 }
 
-// MARK: - CourseEditorInspectorView
+// MARK: - ProjectEditorInspectorView
 
 /// 우측 인스펙터의 코스·레이어·큐시트 탭 내용.
 /// 코스 탭은 코스 개요를, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
 /// 큐시트 탭은 고른 큐의 상세 정보와 "수정"·"삭제" 버튼을 보여 준다. 거리는 모두 코스 전체 기준이다.
-private struct CourseEditorInspectorView: View {
+private struct ProjectEditorInspectorView: View {
     var tab: CourseInspectorTab
-    var course: CourseRecord
-    var draft: CourseEditorDraft
+    var project: ProjectRecord
+    var draft: ProjectEditorDraft
     var selectedCueIDs: Set<UUID>
     var selectedLayerIDs: Set<UUID>
     /// 지도 파일로 구한 노면. nil이면 노면 섹션을 보이지 않는다.
@@ -2561,7 +2561,7 @@ private struct CourseEditorInspectorView: View {
     private var titleHeader: some View {
         HStack(spacing: 6) {
             if isEditingTitle {
-                TextField("코스 제목", text: $titleText)
+                TextField("프로젝트 제목", text: $titleText)
                     .textFieldStyle(.roundedBorder)
                     .focused($isTitleFieldFocused)
                     .onSubmit { commitTitleEdit() }
@@ -2579,7 +2579,7 @@ private struct CourseEditorInspectorView: View {
                     .foregroundStyle(draft.hasValidTitle ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(draft.hasValidTitle ? draft.title : "코스 제목을 입력하세요")
+                    .help(draft.hasValidTitle ? draft.title : "프로젝트 제목을 입력하세요")
                 Spacer()
                 Button {
                     beginTitleEdit()
@@ -2861,9 +2861,9 @@ private struct CourseEditorInspectorView: View {
                 .font(.title3.weight(.semibold))
 
             section(title: "기본 정보", icon: "doc.text") {
-                infoRow("생성일", value: formatDate(course.createdAt))
-                infoRow("파일 경로", value: displayText(course.sourceFilePath))
-                infoRow("출처 Route ID", value: displayText(course.sourceRouteID))
+                infoRow("생성일", value: formatDate(project.createdAt))
+                infoRow("파일 경로", value: displayText(project.sourceFilePath))
+                infoRow("출처 Route ID", value: displayText(project.sourceRouteID))
             }
 
             section(title: "주행 요약", icon: "speedometer") {
@@ -3215,7 +3215,7 @@ private enum AppActivationClock {
 }
 
 struct CourseEditMapView: NSViewRepresentable {
-    var draft: CourseEditorDraft
+    var draft: ProjectEditorDraft
     @Binding var isCalculating: Bool
     @Binding var searchResults: [KakaoLocalResult]
     @Binding var mapViewRef: MKMapView?
@@ -3373,7 +3373,7 @@ struct CourseEditMapView: NSViewRepresentable {
     // MARK: - Coordinator
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var draft: CourseEditorDraft
+        var draft: ProjectEditorDraft
         var isCalculatingBinding: Binding<Bool>
         var searchResultsBinding: Binding<[KakaoLocalResult]>
         var onSelectCue: (UUID) -> Void
@@ -3436,7 +3436,7 @@ struct CourseEditMapView: NSViewRepresentable {
         private var courseSectionBreaks: Set<Int> = []
         private let distanceMarkers = DistanceMarkerController()
 
-        init(draft: CourseEditorDraft, isCalculatingBinding: Binding<Bool>,
+        init(draft: ProjectEditorDraft, isCalculatingBinding: Binding<Bool>,
              searchResultsBinding: Binding<[KakaoLocalResult]>,
              routingProfile: RouteRoutingChoice,
              toolState: CourseEditToolState,

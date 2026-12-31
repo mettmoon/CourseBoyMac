@@ -16,11 +16,11 @@ enum CourseGPXFileError: Error, LocalizedError {
 }
 
 enum CourseGPXFileCoder {
-    static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> CourseRecord {
+    static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> ProjectRecord {
         let gpxCourse = try ParsedGPXCourse(data: data)
         let title = normalizedTitle(gpxCourse.title, fallback: fallbackTitle)
-        let course = CourseRecord(title: title, sourceFilePath: sourceFilePath)
-        course.sections = gpxCourse.trackPointSections.compactMap { points in
+        let project = ProjectRecord(title: title, sourceFilePath: sourceFilePath)
+        project.sections = gpxCourse.trackPointSections.compactMap { points in
             guard let first = points.first, let last = points.last else { return nil }
             return CourseSection(
                 routePoints: [
@@ -30,13 +30,13 @@ enum CourseGPXFileCoder {
                 legs: [CourseLeg(kind: .routed, trackPoints: points.map(TrackPointCodable.init))]
             )
         }
-        if course.sections.isEmpty { course.sections = [CourseSection()] }
+        if project.sections.isEmpty { project.sections = [CourseSection()] }
 
         for point in gpxCourse.cuePoints {
             guard let match = nearestSectionMatch(
                 in: gpxCourse.trackPointSections, lat: point.lat, lon: point.lon
             ) else { continue }
-            course.sections[match.sectionIndex].cuePoints.append(CourseCuePoint(
+            project.sections[match.sectionIndex].cuePoints.append(CourseCuePoint(
                 lat: point.lat,
                 lon: point.lon,
                 name: point.name,
@@ -45,18 +45,18 @@ enum CourseGPXFileCoder {
                 distanceMeters: match.point.cumKm * 1000
             ))
         }
-        for index in course.sections.indices {
-            course.sections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
+        for index in project.sections.indices {
+            project.sections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         }
 
-        return course
+        return project
     }
 
-    static func makeGPXData(from course: CourseRecord) throws -> Data {
+    static func makeGPXData(from project: ProjectRecord) throws -> Data {
         try makeGPXData(
-            title: course.title,
-            tracks: course.adjustedSectionTrackPoints,
-            cuePoints: course.cuePoints
+            title: project.title,
+            tracks: project.adjustedSectionTrackPoints,
+            cuePoints: project.cuePoints
         )
     }
 

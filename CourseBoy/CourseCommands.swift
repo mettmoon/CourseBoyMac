@@ -23,7 +23,7 @@ struct CourseCommands: Commands {
             Divider()
 
             Menu("섹션") {
-                // 모든 섹션의 선 색을 한 가지로 맞춘다. 코스에 저장되고 실행 취소할 수 있다.
+                // 모든 섹션의 선 색을 한 가지로 맞춘다. 프로젝트에 저장되고 실행 취소할 수 있다.
                 Menu("모든 섹션 색상 설정") {
                     ForEach(SectionPalette.entries) { entry in
                         Button(entry.name) {

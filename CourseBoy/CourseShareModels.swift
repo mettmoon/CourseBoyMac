@@ -142,7 +142,7 @@ struct CourseShareOptions: Codable, Equatable, Sendable {
     var mapBackground: CourseShareMapBackground = .appleLight
     var solidBackgroundColor: CourseShareColor = .warmGray
     var routeLineWidth: Double = 6
-    /// 지도 코스 선을 칠하는 방식. nil이면 코스 화면 레이어 목록에서 섹션마다 고른 방식을 따른다.
+    /// 지도 코스 선을 칠하는 방식. nil이면 프로젝트 화면 레이어 목록에서 섹션마다 고른 방식을 따른다.
     var routeColorMode: RouteColorMode?
     /// 지도 코스 선의 비포장 구간에 흰 점선을 긋는다. 노면 정보가 있을 때만 쓴다.
     var showsMapSurface: Bool = false
@@ -210,12 +210,12 @@ struct CourseShareSnapshot: Sendable {
     var surfaceAnalysis: CourseSurfaceAnalysis?
 
     @MainActor
-    init(course: CourseRecord) {
-        let trimmedTitle = course.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    init(project: ProjectRecord) {
+        let trimmedTitle = project.title.trimmingCharacters(in: .whitespacesAndNewlines)
         title = trimmedTitle.isEmpty ? "Course" : trimmedTitle
-        let colorHexes = course.courseSectionColorHexes
-        let colorModes = course.courseSectionColorModes
-        let sections = course.adjustedSectionTrackPoints.enumerated().filter { !$0.element.isEmpty }
+        let colorHexes = project.courseSectionColorHexes
+        let colorModes = project.courseSectionColorModes
+        let sections = project.adjustedSectionTrackPoints.enumerated().filter { !$0.element.isEmpty }
         sectionTrackPoints = sections.map(\.element)
         sectionColors = sections.map { index, _ in
             let hex = index < colorHexes.count ? colorHexes[index] : nil
@@ -229,7 +229,7 @@ struct CourseShareSnapshot: Sendable {
         sectionColorModes = sections.map { index, _ in
             index < colorModes.count ? colorModes[index] : .solid
         }
-        cuePoints = course.cuePoints
+        cuePoints = project.cuePoints
     }
 
     /// 비포장 구간(km). 노면 정보가 없으면 비어 있다.

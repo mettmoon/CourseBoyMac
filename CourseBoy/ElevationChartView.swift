@@ -39,7 +39,7 @@ struct ElevationChartView: View {
     /// 선택·경로 도구에서 그래프를 클릭하면 호출. 인자: 코스 누적 거리(km).
     /// false를 돌려주면 누른 지점을 고정하지 않는다.
     var onTapDistance: ((Double) -> Bool)? = nil
-    /// 코스 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
+    /// 프로젝트 화면의 도구 상태. 지정하면 블레이드·줌 클릭, 스페이스+드래그 화면 이동, 도구 커서를 쓴다.
     var toolState: CourseEditToolState? = nil
     /// true면 상단 툴바에 큐시트 표시를 켜고 끄는 버튼을 둔다. 끄면 부르는 쪽이 `markers`를 비운다.
     var showsCuesheetToggle: Bool = false

@@ -21,7 +21,7 @@ enum CourseImportFileCoder {
     static let readableFilenameExtensions = ["tcx", "gpx"]
     static var readableContentTypes: [UTType] { [.tcx, .gpx, .xmlGPX] }
 
-    static func makeRecord(from url: URL) throws -> CourseRecord {
+    static func makeRecord(from url: URL) throws -> ProjectRecord {
         let data = try Data(contentsOf: url)
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
         let sourceFilePath = url.path

@@ -6,7 +6,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>CourseBoy Course Plan</string>
+			<string>CourseBoy Project</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -51,7 +51,7 @@
 				<string>public.xml</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>CourseBoy Course Plan</string>
+			<string>CourseBoy Project</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.wejoapps.courseboy.course-plan</string>
 			<key>UTTypeTagSpecification</key>

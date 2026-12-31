@@ -352,7 +352,7 @@ struct CourseImageLayerRow: View {
             }
             .controlSize(.small)
 
-            Text("위치는 목록의 조절 버튼을 켜고 지도에서 끌어서 맞춥니다. 배치는 코스 파일에 저장됩니다.")
+            Text("위치는 목록의 조절 버튼을 켜고 지도에서 끌어서 맞춥니다. 배치는 프로젝트 파일에 저장됩니다.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

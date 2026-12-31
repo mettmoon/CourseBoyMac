@@ -1,17 +1,17 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 다른 코스 파일(csb·tcx·gpx)에서 섹션만 꺼내 편집 중인 코스에 넣을 때 쓴다.
+/// 다른 파일(csb·tcx·gpx)에서 섹션만 꺼내 편집 중인 프로젝트에 넣을 때 쓴다.
 enum CourseSectionImporter {
-    static var readableContentTypes: [UTType] { CourseDocument.readableContentTypes }
+    static var readableContentTypes: [UTType] { ProjectDocument.readableContentTypes }
 
     /// 파일의 섹션을 파일 순서대로 돌려준다. 경로가 없는 빈 섹션은 뺀다.
-    /// 같은 파일을 여러 번 넣거나 편집 중인 코스 자신의 파일을 넣어도 겹치지 않게 id를 모두 새로 만든다.
+    /// 같은 파일을 여러 번 넣거나 편집 중인 프로젝트 자신의 파일을 넣어도 겹치지 않게 id를 모두 새로 만든다.
     static func sections(from url: URL) throws -> [CourseSection] {
-        let record: CourseRecord
+        let record: ProjectRecord
         switch url.pathExtension.lowercased() {
         case "csb":
-            record = try CoursePlanFileCoder.makeRecord(from: Data(contentsOf: url))
+            record = try ProjectFileCoder.makeRecord(from: Data(contentsOf: url))
         default:
             record = try CourseImportFileCoder.makeRecord(from: url)
         }

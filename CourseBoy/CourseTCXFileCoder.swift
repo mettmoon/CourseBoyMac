@@ -2,12 +2,12 @@ import Foundation
 import CourseBoyKit
 
 enum CourseTCXFileCoder {
-    static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> CourseRecord {
+    static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> ProjectRecord {
         let tcxCourse = try TCXCourse(data: data)
         let title = normalizedTitle(tcxCourse.courseName, fallback: fallbackTitle)
-        let course = CourseRecord(title: title, sourceFilePath: sourceFilePath)
+        let project = ProjectRecord(title: title, sourceFilePath: sourceFilePath)
         // 섹션 이름은 CourseBoy가 내보낸 TCX의 확장 영역에서만 온다. 없으면 빈 이름이다.
-        course.sections = zip(tcxCourse.trackPointSections, tcxCourse.trackSectionNames).compactMap { points, name in
+        project.sections = zip(tcxCourse.trackPointSections, tcxCourse.trackSectionNames).compactMap { points, name in
             guard let first = points.first, let last = points.last else { return nil }
             return CourseSection(
                 routePoints: [
@@ -18,7 +18,7 @@ enum CourseTCXFileCoder {
                 name: name
             )
         }
-        if course.sections.isEmpty { course.sections = [CourseSection()] }
+        if project.sections.isEmpty { project.sections = [CourseSection()] }
 
         for point in tcxCourse.coursePoints {
             guard let match = nearestSectionMatch(
@@ -27,7 +27,7 @@ enum CourseTCXFileCoder {
                 lat: point.lat,
                 lon: point.lon
             ) else { continue }
-            course.sections[match.sectionIndex].cuePoints.append(CourseCuePoint(
+            project.sections[match.sectionIndex].cuePoints.append(CourseCuePoint(
                 lat: point.lat,
                 lon: point.lon,
                 name: point.name,
@@ -36,19 +36,19 @@ enum CourseTCXFileCoder {
                 distanceMeters: match.point.cumKm * 1000
             ))
         }
-        for index in course.sections.indices {
-            course.sections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
+        for index in project.sections.indices {
+            project.sections[index].cuePoints.sort { $0.distanceMeters < $1.distanceMeters }
         }
 
-        return course
+        return project
     }
 
-    static func makeTCXData(from course: CourseRecord) throws -> Data {
+    static func makeTCXData(from project: ProjectRecord) throws -> Data {
         try makeTCXData(
-            title: course.title,
-            tracks: adjustedTracks(course.sectionTracks),
-            trackNames: course.courseSections.map(\.name),
-            cuePoints: course.cuePoints
+            title: project.title,
+            tracks: adjustedTracks(project.sectionTracks),
+            trackNames: project.courseSections.map(\.name),
+            cuePoints: project.cuePoints
         )
     }
 

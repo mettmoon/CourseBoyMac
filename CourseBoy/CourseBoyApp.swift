@@ -20,8 +20,8 @@ struct CourseBoyApp: App {
     }
 
     var body: some Scene {
-        DocumentGroup(newDocument: { CourseDocument() }) { configuration in
-            CourseDocumentView(
+        DocumentGroup(newDocument: { ProjectDocument() }) { configuration in
+            ProjectDocumentView(
                 document: configuration.document,
                 container: container,
                 fileURL: configuration.fileURL

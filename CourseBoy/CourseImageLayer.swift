@@ -240,7 +240,7 @@ extension MKMapView {
     }
 
     /// 이미지 레이어를 기본 지도(와 사용자 지도 파일) 바로 위에 깐다.
-    /// 목록 위쪽 레이어가 위에 온다. 코스 화면은 그린 뒤 섹션 선과 섞어 다시 쌓는다(`arrangeLayers`). `live`는 지도에서 끌고 있는 레이어로, 끄는 동안의 자리를 그대로 둔다.
+    /// 목록 위쪽 레이어가 위에 온다. 프로젝트 화면은 그린 뒤 섹션 선과 섞어 다시 쌓는다(`arrangeLayers`). `live`는 지도에서 끌고 있는 레이어로, 끄는 동안의 자리를 그대로 둔다.
     /// 아직 자리를 잡지 않은 레이어는 `onPlace`가 있으면 보이는 화면에 맞춰 놓고 알린다.
     func syncImageLayers(
         _ layers: [CourseImageLayer],
@@ -375,7 +375,7 @@ final class CourseImageLayerManipulator {
     let handlesView = CourseImageHandlesView()
     var onCommit: ((CourseImageLayer) -> Void)?
     /// true를 돌려주면 그 자리(지도 뷰 좌표)에서 누른 것은 이미지 조작으로 받지 않고 지도에 넘긴다.
-    /// 코스 화면에서 RoutePoint 끌기·화면 이동·줌 드래그와 겹치지 않게 하는 데 쓴다.
+    /// 프로젝트 화면에서 RoutePoint 끌기·화면 이동·줌 드래그와 겹치지 않게 하는 데 쓴다.
     var shouldIgnore: ((CGPoint) -> Bool)?
 
     /// 지금 고른 레이어. 끄는 동안에는 끌고 있는 자리다.

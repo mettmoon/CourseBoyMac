@@ -24,7 +24,7 @@ struct CourseCuePoint: Codable, Identifiable, Sendable, Equatable {
     /// TCX CoursePoint PointType 값 (e.g. "Straight", "Left", "Right", "Summit" …)
     var pointType: String = "Straight"
     var notes: String = ""
-    /// 속한 섹션 시작 기준 누적 거리 (미터). 코스 전체 기준 거리는 `CourseRecord.cuePoints`가 앞 섹션 길이를 더해 만든다.
+    /// 속한 섹션 시작 기준 누적 거리 (미터). 코스 전체 기준 거리는 `ProjectRecord.cuePoints`가 앞 섹션 길이를 더해 만든다.
     var distanceMeters: Double = 0
     init(id: UUID = UUID(), lat: Double, lon: Double, name: String = "", pointType: String = "Straight",
          notes: String = "", distanceMeters: Double = 0) {
@@ -354,10 +354,10 @@ struct CourseSectionTrack: Identifiable, Sendable {
     let courseStartKm: Double
 }
 
-// MARK: - CourseRecord
+// MARK: - ProjectRecord
 
-/// 사용자가 직접 만들거나 RouteRecord에서 파생한 코스.
-final class CourseRecord: ObservableObject, Identifiable {
+/// CSB 문서 하나에 담기는 프로젝트. 직접 만들거나 RouteRecord에서 만든다.
+final class ProjectRecord: ObservableObject, Identifiable {
     @Published var id: UUID = UUID()
     @Published var title: String = ""
     @Published var createdAt: Date = Date()
@@ -379,7 +379,7 @@ final class CourseRecord: ObservableObject, Identifiable {
 
     /// 섹션과 이미지를 섞은 레이어 목록의 순서(id). 앞쪽일수록 지도에서 위에 그린다.
     /// 섹션끼리의 순서는 언제나 `sections` 순서(주행 순서)와 같다. 읽을 때는 `orderedLayerIDs`를 쓴다.
-    /// 코스 창에서는 `CourseEditorDraft`가 이 값을 고친다.
+    /// 프로젝트 창에서는 `ProjectEditorDraft`가 이 값을 고친다.
     @Published var layerOrder: [UUID] = []
 
     /// `layerOrder`를 지금의 섹션·이미지에 맞춰 정리한 순서.
@@ -495,7 +495,7 @@ final class CourseRecord: ObservableObject, Identifiable {
     }
 
     /// `sectionTracks`·`adjustedSectionTrackPoints`와 같은 순서의 섹션 색.
-    /// 색이 아직 없는 섹션(편집한 적 없는 파일)은 코스 화면과 같은 규칙으로 팔레트에서 배정한다.
+    /// 색이 아직 없는 섹션(편집한 적 없는 파일)은 프로젝트 화면과 같은 규칙으로 팔레트에서 배정한다.
     var courseSectionColorHexes: [String?] {
         zip(sections, resolvedSectionColorHexes)
             .filter { $0.0.isCourse }

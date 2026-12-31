@@ -32,7 +32,7 @@ struct WelcomeView: View {
             reloadRecentCourses()
         }
         .background(WelcomeWindowIdentifierSetter())
-        .alert("코스 파일을 열 수 없습니다", isPresented: Binding(
+        .alert("파일을 열 수 없습니다", isPresented: Binding(
             get: { openError != nil },
             set: { if !$0 { openError = nil } }
         )) {
@@ -71,14 +71,14 @@ struct WelcomeView: View {
                 ) { openWindow(id: "segment-library") }
 
                 DispatchButton(
-                    title: "새 코스 문서",
-                    subtitle: "CSB 문서로 코스 작성",
+                    title: "새 프로젝트",
+                    subtitle: "CSB 프로젝트 문서로 코스 작성",
                     systemImage: "doc.badge.plus"
-                ) { newDocument { CourseDocument() } }
+                ) { newDocument { ProjectDocument() } }
 
                 DispatchButton(
-                    title: "코스 파일 열기",
-                    subtitle: "CSB 문서 또는 TCX/GPX 파일 열기",
+                    title: "프로젝트 열기",
+                    subtitle: "CSB 프로젝트 또는 TCX/GPX 파일 열기",
                     systemImage: "folder"
                 ) { openCourseFile() }
             }
@@ -93,7 +93,7 @@ struct WelcomeView: View {
     private func reloadRecentCourses() {
         var seenURLs = Set<URL>()
         recentCourses = NSDocumentController.shared.recentDocumentURLs
-            .compactMap(CourseDocument.normalizedReadableFileURL)
+            .compactMap(ProjectDocument.normalizedReadableFileURL)
             .filter { seenURLs.insert($0).inserted }
             .map(RecentCourseFile.init(url:))
     }
@@ -103,17 +103,17 @@ struct WelcomeView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = CourseDocument.readableContentTypes
+        panel.allowedContentTypes = ProjectDocument.readableContentTypes
         panel.prompt = "열기"
-        panel.message = "CSB 코스 문서 또는 TCX/GPX 파일을 선택하세요"
+        panel.message = "CSB 프로젝트 문서 또는 TCX/GPX 파일을 선택하세요"
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         let ext = url.pathExtension.lowercased()
         if CourseImportFileCoder.readableFilenameExtensions.contains(ext) {
             do {
-                let course = try CourseImportFileCoder.makeRecord(from: url)
-                let document = CourseDocument(course: course)
+                let project = try CourseImportFileCoder.makeRecord(from: url)
+                let document = ProjectDocument(project: project)
                 newDocument { document }
             } catch {
                 openError = error.localizedDescription

@@ -1,6 +1,6 @@
 import Foundation
 
-enum CoursePlanFileError: Error, LocalizedError {
+enum ProjectFileError: Error, LocalizedError {
     case missingRoot
     case unsupportedVersion(String)
     case missingRequiredField(String)
@@ -17,73 +17,73 @@ enum CoursePlanFileError: Error, LocalizedError {
     }
 }
 
-enum CoursePlanFileCoder {
+enum ProjectFileCoder {
     private static let currentVersion = "3"
     private static let supportedVersions: Set<String> = ["1", "2", "3"]
 
-    static func makeRecord(from data: Data) throws -> CourseRecord {
+    static func makeRecord(from data: Data) throws -> ProjectRecord {
         let doc = try XMLDocument(data: data)
         guard let root = doc.rootElement(), root.localName == "CoursePlan" else {
-            throw CoursePlanFileError.missingRoot
+            throw ProjectFileError.missingRoot
         }
 
         let version = root.attribute(forName: "version")?.stringValue ?? "1"
         guard supportedVersions.contains(version) else {
-            throw CoursePlanFileError.unsupportedVersion(version)
+            throw ProjectFileError.unsupportedVersion(version)
         }
 
         let metadata = firstChild(of: root, named: "Metadata")
         let title = textChild(of: metadata, named: "Title") ?? "Course"
-        let course = CourseRecord(title: title)
-        course.id = uuidChild(of: metadata, named: "ID") ?? UUID()
-        course.createdAt = dateChild(of: metadata, named: "CreatedAt") ?? Date()
-        course.sourceRouteID = nonEmpty(textChild(of: metadata, named: "SourceRouteID"))
-        course.sourceFilePath = nonEmpty(textChild(of: metadata, named: "SourceFilePath"))
-        course.segmentSnapshots = parseSegmentSnapshots(firstChild(of: root, named: "Segments"))
+        let project = ProjectRecord(title: title)
+        project.id = uuidChild(of: metadata, named: "ID") ?? UUID()
+        project.createdAt = dateChild(of: metadata, named: "CreatedAt") ?? Date()
+        project.sourceRouteID = nonEmpty(textChild(of: metadata, named: "SourceRouteID"))
+        project.sourceFilePath = nonEmpty(textChild(of: metadata, named: "SourceFilePath"))
+        project.segmentSnapshots = parseSegmentSnapshots(firstChild(of: root, named: "Segments"))
 
         if version != "1", let sections = firstChild(of: root, named: "Sections") {
-            course.sections = children(of: sections, named: "Section").map(parseSection)
-            if course.sections.isEmpty { course.sections = [CourseSection()] }
+            project.sections = children(of: sections, named: "Section").map(parseSection)
+            if project.sections.isEmpty { project.sections = [CourseSection()] }
         } else {
             // v1은 코스 전체를 섹션 하나로 감싸서 읽는다.
             let routePoints = parseRoutePoints(firstChild(of: root, named: "RoutePoints"))
             let legs = children(of: firstChild(of: root, named: "TrackSegments"), named: "TrackSegment")
                 .map { CourseLeg(kind: .routed, trackPoints: parseTrackPoints($0)) }
             let cuePoints = parseCuePoints(firstChild(of: root, named: "CuePoints"))
-            course.sections = [CourseSection(routePoints: routePoints, legs: legs, cuePoints: cuePoints)]
+            project.sections = [CourseSection(routePoints: routePoints, legs: legs, cuePoints: cuePoints)]
         }
-        course.imageLayers = parseImageLayers(firstChild(of: root, named: "ImageLayers"))
+        project.imageLayers = parseImageLayers(firstChild(of: root, named: "ImageLayers"))
         // 레이어 순서는 선택 요소다. 없으면(예전 파일) 이미지를 모든 섹션 밑에 깐다.
         let storedOrder = children(of: firstChild(of: root, named: "LayerOrder"), named: "Layer")
             .compactMap { uuidAttribute(of: $0, named: "ref") }
-        course.layerOrder = CourseRecord.normalizedLayerOrder(
+        project.layerOrder = ProjectRecord.normalizedLayerOrder(
             storedOrder,
-            sectionIDs: course.sections.map(\.id),
-            imageIDs: course.imageLayers.map(\.id)
+            sectionIDs: project.sections.map(\.id),
+            imageIDs: project.imageLayers.map(\.id)
         )
 
-        return course
+        return project
     }
 
-    static func data(from course: CourseRecord) throws -> Data {
+    static func data(from project: ProjectRecord) throws -> Data {
         let root = XMLElement(name: "CoursePlan")
         root.addAttribute(attribute("version", currentVersion))
 
         let metadata = XMLElement(name: "Metadata")
-        metadata.addChild(textElement("ID", course.id.uuidString))
-        metadata.addChild(textElement("Title", course.title))
-        metadata.addChild(textElement("CreatedAt", string(from: course.createdAt)))
-        if let sourceRouteID = nonEmpty(course.sourceRouteID) {
+        metadata.addChild(textElement("ID", project.id.uuidString))
+        metadata.addChild(textElement("Title", project.title))
+        metadata.addChild(textElement("CreatedAt", string(from: project.createdAt)))
+        if let sourceRouteID = nonEmpty(project.sourceRouteID) {
             metadata.addChild(textElement("SourceRouteID", sourceRouteID))
         }
-        if let sourceFilePath = nonEmpty(course.sourceFilePath) {
+        if let sourceFilePath = nonEmpty(project.sourceFilePath) {
             metadata.addChild(textElement("SourceFilePath", sourceFilePath))
         }
         root.addChild(metadata)
 
-        if !course.segmentSnapshots.isEmpty {
+        if !project.segmentSnapshots.isEmpty {
             let segments = XMLElement(name: "Segments")
-            for segment in course.segmentSnapshots {
+            for segment in project.segmentSnapshots {
                 let element = XMLElement(name: "Segment")
                 element.addAttribute(attribute("id", segment.segmentID))
                 element.addChild(textElement("Title", segment.title))
@@ -100,7 +100,7 @@ enum CoursePlanFileCoder {
         }
 
         let sections = XMLElement(name: "Sections")
-        for section in course.sections {
+        for section in project.sections {
             let sectionElement = XMLElement(name: "Section")
             sectionElement.addAttribute(attribute("id", section.id.uuidString))
             // 레이어 속성은 선택 속성이라 없어도 읽힌다(버전은 올리지 않는다).
@@ -162,9 +162,9 @@ enum CoursePlanFileCoder {
         root.addChild(sections)
 
         // 이미지 레이어는 선택 요소라 없어도 읽힌다(버전은 올리지 않는다).
-        if !course.imageLayers.isEmpty {
+        if !project.imageLayers.isEmpty {
             let imageLayers = XMLElement(name: "ImageLayers")
-            for layer in course.imageLayers {
+            for layer in project.imageLayers {
                 let element = XMLElement(name: "ImageLayer")
                 element.addAttribute(attribute("id", layer.id.uuidString))
                 element.addAttribute(attribute("name", layer.name))
@@ -187,7 +187,7 @@ enum CoursePlanFileCoder {
 
             // 섹션과 이미지가 섞인 순서. 이미지가 없으면 섹션 순서만으로 충분해 쓰지 않는다.
             let layerOrder = XMLElement(name: "LayerOrder")
-            for id in course.orderedLayerIDs {
+            for id in project.orderedLayerIDs {
                 let element = XMLElement(name: "Layer")
                 element.addAttribute(attribute("ref", id.uuidString))
                 layerOrder.addChild(element)

@@ -498,7 +498,7 @@ private func directionLabel(for degrees: Double) -> String {
 
 // MARK: - 큐시트 표시
 
-/// 지도와 고도 그래프에 큐시트 표시를 그릴지 정하는 앱 설정. 코스 화면이 쓰며, 둘을 따로 켜고 끈다.
+/// 지도와 고도 그래프에 큐시트 표시를 그릴지 정하는 앱 설정. 프로젝트 화면이 쓰며, 둘을 따로 켜고 끈다.
 enum CuesheetDisplay {
     static let showsOnMapStorageKey = "cuesheet.showsOnMap"
     static let showsOnElevationStorageKey = "cuesheet.showsOnElevation"

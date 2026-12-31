@@ -49,7 +49,7 @@ final class ProjectDocument: ReferenceFileDocument, @unchecked Sendable {
     /// 문서와 수명이 같아야 실행 취소 기록이 창을 다시 그려도 끊기지 않는다.
     private(set) lazy var editor = ProjectEditorDraft(from: project)
 
-    init(project: ProjectRecord = ProjectRecord(title: "새 프로젝트")) {
+    init(project: ProjectRecord = ProjectRecord(courseName: ProjectCourse.defaultName(at: 0))) {
         self.project = project
         observeProject()
     }

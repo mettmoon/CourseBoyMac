@@ -299,7 +299,7 @@ struct ProjectEditorView: View {
         .focusedSceneValue(\.courseFileCommandHandler, CourseFileCommandHandler(
             exportTCX: { saveDraftTCX() },
             exportGPX: { saveDraftGPX() },
-            canExport: !draft.allCourseTrackPoints.isEmpty && draft.hasValidTitle
+            canExport: !draft.allCourseTrackPoints.isEmpty
         ))
         .focusedSceneValue(\.courseSectionCommandHandler, CourseSectionCommandHandler(
             setAllColors: { draft.setAllSectionColors(hex: $0) },
@@ -1045,12 +1045,8 @@ struct ProjectEditorView: View {
     }
 
     private func saveDraftTCX() {
-        let title = draft.normalizedTitle
-        guard !title.isEmpty else {
-            NSSound.beep()
-            return
-        }
-
+        // 내보내는 파일의 이름과 제목은 지금 고른 코스의 이름으로 시작한다.
+        let title = draft.currentCourseName
         Exporter.saveTCX(title: title, hasSurface: hasExportSurface) { options in
             return try? CourseTCXFileCoder.makeTCXData(
                 title: options.title,
@@ -1062,12 +1058,8 @@ struct ProjectEditorView: View {
     }
 
     private func saveDraftGPX() {
-        let title = draft.normalizedTitle
-        guard !title.isEmpty else {
-            NSSound.beep()
-            return
-        }
-
+        // 내보내는 파일의 이름과 제목은 지금 고른 코스의 이름으로 시작한다.
+        let title = draft.currentCourseName
         Exporter.saveGPX(title: title, hasSurface: hasExportSurface) { options in
             try? CourseGPXFileCoder.makeGPXData(
                 title: options.title,
@@ -2615,74 +2607,12 @@ private struct ProjectEditorInspectorView: View {
 
     private var trackPoints: [TrackPoint] { draft.allCourseTrackPoints }
 
-    @State private var isEditingTitle = false
-    @State private var titleText = ""
-    @FocusState private var isTitleFieldFocused: Bool
-
-    private var titleHeader: some View {
-        HStack(spacing: 6) {
-            if isEditingTitle {
-                TextField("프로젝트 제목", text: $titleText)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isTitleFieldFocused)
-                    .onSubmit { commitTitleEdit() }
-                    .onExitCommand { isEditingTitle = false }
-                    .onChange(of: isTitleFieldFocused) { _, focused in
-                        if !focused { commitTitleEdit() }
-                    }
-            } else {
-                if !draft.hasValidTitle {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                }
-                Text(draft.hasValidTitle ? draft.title : "제목 없음")
-                    .font(.headline)
-                    .foregroundStyle(draft.hasValidTitle ? .primary : .secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(draft.hasValidTitle ? draft.title : "프로젝트 제목을 입력하세요")
-                Spacer()
-                Button {
-                    beginTitleEdit()
-                } label: {
-                    Image(systemName: "pencil")
-                }
-                .buttonStyle(.borderless)
-                .help("제목 수정")
-                .accessibilityLabel("제목 수정")
-            }
-        }
-    }
-
-    private func beginTitleEdit() {
-        titleText = draft.title
-        isEditingTitle = true
-        isTitleFieldFocused = true
-    }
-
-    /// 빈 제목은 반영하지 않고 기존 제목을 유지한다.
-    private func commitTitleEdit() {
-        guard isEditingTitle else { return }
-        isEditingTitle = false
-        let trimmed = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        draft.updateTitle(trimmed)
-    }
-
     var body: some View {
         switch tab {
         case .project, .range, .point:
-            VStack(spacing: 0) {
-                titleHeader
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-
-                Divider()
-
-                ScrollView {
-                    courseOverview()
-                        .padding(16)
-                }
+            ScrollView {
+                courseOverview()
+                    .padding(16)
             }
         case .layer:
             layerTab

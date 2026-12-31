@@ -211,7 +211,7 @@ struct CourseShareSnapshot: Sendable {
 
     @MainActor
     init(project: ProjectRecord) {
-        let trimmedTitle = project.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = project.currentCourseName.trimmingCharacters(in: .whitespacesAndNewlines)
         title = trimmedTitle.isEmpty ? "Course" : trimmedTitle
         let colorHexes = project.courseSectionColorHexes
         let colorModes = project.courseSectionColorModes

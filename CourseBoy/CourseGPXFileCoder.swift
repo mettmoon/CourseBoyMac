@@ -19,7 +19,7 @@ enum CourseGPXFileCoder {
     static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> ProjectRecord {
         let gpxCourse = try ParsedGPXCourse(data: data)
         let title = normalizedTitle(gpxCourse.title, fallback: fallbackTitle)
-        let project = ProjectRecord(title: title, sourceFilePath: sourceFilePath)
+        let project = ProjectRecord(courseName: title, sourceFilePath: sourceFilePath)
         project.sections = gpxCourse.trackPointSections.compactMap { points in
             guard let first = points.first, let last = points.last else { return nil }
             return CourseSection(
@@ -54,7 +54,7 @@ enum CourseGPXFileCoder {
 
     static func makeGPXData(from project: ProjectRecord) throws -> Data {
         try makeGPXData(
-            title: project.title,
+            title: project.currentCourseName,
             tracks: project.adjustedSectionTrackPoints,
             cuePoints: project.cuePoints
         )

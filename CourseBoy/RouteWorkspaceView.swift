@@ -286,7 +286,7 @@ struct RouteWorkspaceView: View {
         let pts = tcxCourse.trackPoints
         guard !pts.isEmpty else { NSSound.beep(); return }
 
-        let newProject = ProjectRecord(title: route.title, sourceRouteID: route.id)
+        let newProject = ProjectRecord(courseName: route.title, sourceRouteID: route.id)
         newProject.segmentSnapshots = selectedSegments.map(CourseSegmentSnapshot.init(segment:))
         newProject.routePoints = [
             CourseRoutePoint(lat: pts.first!.lat, lon: pts.first!.lon),

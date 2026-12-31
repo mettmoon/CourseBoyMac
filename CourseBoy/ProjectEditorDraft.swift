@@ -1,7 +1,7 @@
 import Foundation
 import CourseBoyKit
 
-/// 프로젝트 창의 편집 상태. 문서(`ProjectRecord`)의 섹션·이미지 레이어·레이어 순서·제목을 들고 편집하며,
+/// 프로젝트 창의 편집 상태. 문서(`ProjectRecord`)의 섹션·이미지 레이어·레이어 순서·코스를 들고 편집하며,
 /// 바꿀 때마다 곧바로 문서에 반영하고 문서의 실행 취소에 올린다(저장·취소 단계가 없다).
 /// 모든 변경은 snapshot 기반 undo/redo를 지원한다.
 @Observable
@@ -21,7 +21,6 @@ final class ProjectEditorDraft {
     var isSectionSelectionCleared = false
     /// 지도에서 선택 표시(흰 테두리·맨 위)를 할 섹션. 선택을 풀었으면 없다.
     var highlightedSectionID: UUID? { isSectionSelectionCleared ? nil : selectedSectionID }
-    var title: String
 
     /// 지도에 깔아 보는 이미지들. 레이어 순서는 `layerIDs`가 정한다.
     var imageLayers: [CourseImageLayer]
@@ -98,7 +97,6 @@ final class ProjectEditorDraft {
         Self.assignMissingColors(in: &initialSections)
         sections = initialSections
         selectedSectionID = initialSections[0].id
-        title = project.title
         imageLayers = project.imageLayers
         let initialOrder = ProjectRecord.normalizedLayerOrder(
             project.layerOrder,
@@ -178,14 +176,6 @@ final class ProjectEditorDraft {
         return parts.joined(separator: "|")
     }
 
-    var normalizedTitle: String {
-        title.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var hasValidTitle: Bool {
-        !normalizedTitle.isEmpty
-    }
-
     // MARK: - 문서 반영
 
     /// 지금 상태를 문서의 프로젝트에 반영한다. 창 제목·공유 이미지·3D·파일 저장이 모두 이 값을 읽는다.
@@ -196,7 +186,6 @@ final class ProjectEditorDraft {
         let ids = layerIDs
         if layerOrder != ids { layerOrder = ids }
         if project.layerOrder != ids { project.layerOrder = ids }
-        if hasValidTitle, project.title != normalizedTitle { project.title = normalizedTitle }
         storeCurrentCourse()
         if project.courses != courses { project.courses = courses }
         if project.currentCourseID != currentCourseID { project.currentCourseID = currentCourseID }
@@ -288,7 +277,6 @@ final class ProjectEditorDraft {
     // MARK: - Snapshot undo
 
     private struct Snapshot: Equatable {
-        let title: String
         let sections: [CourseSection]
         let selectedSectionID: UUID
         let imageLayers: [CourseImageLayer]
@@ -299,14 +287,13 @@ final class ProjectEditorDraft {
 
     private func takeSnapshot() -> Snapshot {
         Snapshot(
-            title: title, sections: sections, selectedSectionID: selectedSectionID,
+            sections: sections, selectedSectionID: selectedSectionID,
             imageLayers: imageLayers, layerOrder: layerIDs,
             courses: courses, currentCourseID: currentCourseID
         )
     }
 
     private func restore(_ s: Snapshot) {
-        title = s.title
         sections = s.sections
         imageLayers = s.imageLayers
         layerOrder = s.layerOrder
@@ -345,15 +332,6 @@ final class ProjectEditorDraft {
             draft.registerRestore(of: current, actionName: actionName)
         }
         undoManager.setActionName(actionName)
-    }
-
-    // MARK: - 제목 변경
-
-    func updateTitle(_ newTitle: String) {
-        guard newTitle != title else { return }
-        let old = takeSnapshot()
-        title = newTitle
-        registerUndo(before: old, actionName: "프로젝트 제목 변경")
     }
 
     // MARK: - RoutePoint 변경

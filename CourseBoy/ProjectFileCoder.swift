@@ -34,7 +34,7 @@ enum ProjectFileCoder {
 
         let metadata = firstChild(of: root, named: "Metadata")
         let title = textChild(of: metadata, named: "Title") ?? "Course"
-        let project = ProjectRecord(title: title)
+        let project = ProjectRecord(courseName: title)
         project.id = uuidChild(of: metadata, named: "ID") ?? UUID()
         project.createdAt = dateChild(of: metadata, named: "CreatedAt") ?? Date()
         project.sourceRouteID = nonEmpty(textChild(of: metadata, named: "SourceRouteID"))
@@ -66,7 +66,7 @@ enum ProjectFileCoder {
         return project
     }
 
-    /// 코스 목록은 선택 요소다. 없으면(예전 파일) 편집을 시작할 때 지금 구성으로 코스 하나를 만든다.
+    /// 코스 목록은 선택 요소다. 없으면(예전 파일) `Title`을 이름으로 한 코스 하나로 둔다.
     /// 지금 고른 코스의 구성은 섹션·이미지의 속성과 `LayerOrder`에 풀어 쓴 값을 그대로 믿는다.
     private static func parseCourses(_ element: XMLElement?, into project: ProjectRecord) {
         let layerIDs = Set(project.sections.map(\.id)).union(project.imageLayers.map(\.id))
@@ -99,7 +99,8 @@ enum ProjectFileCoder {
 
         let metadata = XMLElement(name: "Metadata")
         metadata.addChild(textElement("ID", project.id.uuidString))
-        metadata.addChild(textElement("Title", project.title))
+        // 프로젝트에는 제목이 없다. 코스를 모르는 리더를 위해 지금 고른 코스의 이름을 제목으로 쓴다.
+        metadata.addChild(textElement("Title", project.currentCourseName))
         metadata.addChild(textElement("CreatedAt", string(from: project.createdAt)))
         if let sourceRouteID = nonEmpty(project.sourceRouteID) {
             metadata.addChild(textElement("SourceRouteID", sourceRouteID))

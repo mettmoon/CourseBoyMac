@@ -422,7 +422,6 @@ struct ProjectCourse: Identifiable, Equatable, Sendable {
 /// CSB 문서 하나에 담기는 프로젝트. 직접 만들거나 RouteRecord에서 만든다.
 final class ProjectRecord: ObservableObject, Identifiable {
     @Published var id: UUID = UUID()
-    @Published var title: String = ""
     @Published var createdAt: Date = Date()
 
     /// 순서가 곧 코스 진행 순서다. 섹션끼리의 레이어 순서도 이를 따른다(앞쪽 섹션일수록 맵에서 위에 그려진다. 이미지와 섞인 순서는 `layerOrder`). 빈 코스도 편집을 위해 빈 섹션 하나를 유지한다.
@@ -447,9 +446,14 @@ final class ProjectRecord: ObservableObject, Identifiable {
 
     /// 프로젝트의 코스들. 지금 고른 코스(`currentCourseID`)의 구성은 위의 `sections`·`imageLayers`·`layerOrder`에 풀어져 있고,
     /// 여기 든 그 코스의 값은 낡았을 수 있다. 저장할 때는 `resolvedCourses`를 쓴다.
-    /// 비어 있으면(예전 파일, 가져온 TCX·GPX) 편집을 시작할 때 지금 구성으로 코스 하나를 만든다.
+    /// 언제나 하나 이상이다. 코스 정보가 없던 파일(예전 CSB, TCX·GPX)은 파일의 제목을 이름으로 한 코스 하나로 읽는다.
     @Published var courses: [ProjectCourse] = []
     @Published var currentCourseID: UUID?
+
+    /// 지금 고른 코스의 이름. 내보내는 파일과 공유 이미지의 제목으로 쓴다.
+    var currentCourseName: String {
+        courses.first { $0.id == currentCourseID }?.name ?? courses.first?.name ?? ""
+    }
 
     /// 지금 고른 코스를 화면에 풀어져 있는 구성으로 새로 담은 코스 목록.
     var resolvedCourses: [ProjectCourse] {
@@ -507,8 +511,12 @@ final class ProjectRecord: ObservableObject, Identifiable {
         return slots
     }
 
-    init(title: String, sourceRouteID: String? = nil, sourceFilePath: String? = nil) {
-        self.title = title
+    /// - Parameter courseName: 첫 코스의 이름. 프로젝트에는 따로 제목이 없고, 내보내기·공유에는 코스 이름을 쓴다.
+    init(courseName: String, sourceRouteID: String? = nil, sourceFilePath: String? = nil) {
+        let trimmed = courseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let course = ProjectCourse(name: trimmed.isEmpty ? ProjectCourse.defaultName(at: 0) : trimmed)
+        courses = [course]
+        currentCourseID = course.id
         self.sourceRouteID = sourceRouteID
         self.sourceFilePath = sourceFilePath
     }

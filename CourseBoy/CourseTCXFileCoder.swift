@@ -5,7 +5,7 @@ enum CourseTCXFileCoder {
     static func makeRecord(from data: Data, fallbackTitle: String, sourceFilePath: String? = nil) throws -> ProjectRecord {
         let tcxCourse = try TCXCourse(data: data)
         let title = normalizedTitle(tcxCourse.courseName, fallback: fallbackTitle)
-        let project = ProjectRecord(title: title, sourceFilePath: sourceFilePath)
+        let project = ProjectRecord(courseName: title, sourceFilePath: sourceFilePath)
         // 섹션 이름은 CourseBoy가 내보낸 TCX의 확장 영역에서만 온다. 없으면 빈 이름이다.
         project.sections = zip(tcxCourse.trackPointSections, tcxCourse.trackSectionNames).compactMap { points, name in
             guard let first = points.first, let last = points.last else { return nil }
@@ -45,7 +45,7 @@ enum CourseTCXFileCoder {
 
     static func makeTCXData(from project: ProjectRecord) throws -> Data {
         try makeTCXData(
-            title: project.title,
+            title: project.currentCourseName,
             tracks: adjustedTracks(project.sectionTracks),
             trackNames: project.courseSections.map(\.name),
             cuePoints: project.cuePoints

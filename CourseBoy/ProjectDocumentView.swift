@@ -23,8 +23,8 @@ struct ProjectDocumentView: View {
             onShare: { showingShare = true },
             onShow3D: { showing3D = true }
         )
-        .navigationTitle(document.project.title)
-        .navigationSubtitle("프로젝트")
+        // 창 제목은 문서 파일 이름이고, 부제로 지금 고른 코스를 보여 준다.
+        .navigationSubtitle(document.project.currentCourseName)
         .onAppear {
             closeWelcomeWindows()
             registerRecentCourseIfNeeded()

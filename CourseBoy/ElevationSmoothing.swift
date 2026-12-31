@@ -5,7 +5,7 @@ import Foundation
 /// DEM은 1m 단위 정수라 완만한 길에서는 고도가 계단처럼 오르내린다. 화면의 경사도는 앞뒤 100m로
 /// 계산해 티가 덜 나지만, 내보낸 파일을 읽는 기기와 누적 상승 계산에는 그대로 드러난다.
 enum ElevationSmoothing {
-    /// 평활화의 세기. '코스 > 고도 새로고침'의 지도 파일 아래에 약한 것부터 나온다.
+    /// 평활화의 세기. '프로젝트 > 고도 새로고침'의 지도 파일 아래에 약한 것부터 나온다.
     enum Level: String, CaseIterable, Identifiable, Sendable {
         case none
         case light

@@ -6,7 +6,7 @@ struct RouteCourseBuilderSidebar: View {
     @Binding var selectedSegmentIDs: Set<String>
     /// 체크박스와 별개로 "행 선택"으로 강조 표시할 세그먼트. 지도/고도표 하이라이트에 사용.
     var highlightedSegmentID: Binding<String?> = .constant(nil)
-    var createButtonTitle = "코스 만들기"
+    var createButtonTitle = "프로젝트 만들기"
     var createDisabled = false
     var onCreate: () -> Void
     var onCancel: (() -> Void)?
@@ -43,7 +43,7 @@ struct RouteCourseBuilderSidebar: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("코스 만들기")
+            Text("프로젝트 만들기")
                 .font(.title3.weight(.semibold))
             Text("포함할 구간")
                 .font(.caption.weight(.semibold))

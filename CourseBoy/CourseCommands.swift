@@ -7,7 +7,7 @@ struct CourseCommands: Commands {
     @FocusedValue(\.courseSectionCommandHandler) private var sectionHandler
 
     var body: some Commands {
-        CommandMenu("코스") {
+        CommandMenu("프로젝트") {
             Button("공유 이미지 만들기…") {
                 handler?.share()
             }
@@ -58,7 +58,7 @@ struct CourseCommands: Commands {
     }
 }
 
-/// 고도를 받아 올 소스를 고르는 메뉴 항목. 코스 메뉴와 섹션의 컨텍스트 메뉴가 함께 쓴다.
+/// 고도를 받아 올 소스를 고르는 메뉴 항목. 프로젝트 메뉴와 섹션의 컨텍스트 메뉴가 함께 쓴다.
 /// 소스는 설정에서 추가한 지도 파일 중 DEM이 있는 것들(평활화 세기를 고른다)과 온라인 소스다.
 struct ElevationSourceMenuItems: View {
     var onPick: (ElevationSource) -> Void

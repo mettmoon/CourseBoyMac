@@ -61,8 +61,36 @@ enum ProjectFileCoder {
             sectionIDs: project.sections.map(\.id),
             imageIDs: project.imageLayers.map(\.id)
         )
+        parseCourses(firstChild(of: root, named: "Courses"), into: project)
 
         return project
+    }
+
+    /// 코스 목록은 선택 요소다. 없으면(예전 파일) 편집을 시작할 때 지금 구성으로 코스 하나를 만든다.
+    /// 지금 고른 코스의 구성은 섹션·이미지의 속성과 `LayerOrder`에 풀어 쓴 값을 그대로 믿는다.
+    private static func parseCourses(_ element: XMLElement?, into project: ProjectRecord) {
+        let layerIDs = Set(project.sections.map(\.id)).union(project.imageLayers.map(\.id))
+        let courses: [ProjectCourse] = children(of: element, named: "Course").enumerated().map { index, course in
+            var result = ProjectCourse(
+                id: uuidAttribute(of: course, named: "id") ?? UUID(),
+                name: nonEmpty(course.attribute(forName: "name")?.stringValue) ?? ProjectCourse.defaultName(at: index)
+            )
+            for layer in children(of: course, named: "Layer") {
+                guard let id = uuidAttribute(of: layer, named: "ref"), layerIDs.contains(id),
+                      !result.layerOrder.contains(id) else { continue }
+                result.layerOrder.append(id)
+                if layer.attribute(forName: "hidden")?.stringValue == "true" {
+                    result.hiddenLayerIDs.insert(id)
+                } else if layer.attribute(forName: "course")?.stringValue == "true" {
+                    result.includedSectionIDs.insert(id)
+                }
+            }
+            return result
+        }
+        guard !courses.isEmpty else { return }
+        project.courses = courses
+        let current = element.flatMap { uuidAttribute(of: $0, named: "current") }
+        project.currentCourseID = courses.first { $0.id == current }?.id ?? courses[0].id
     }
 
     static func data(from project: ProjectRecord) throws -> Data {
@@ -193,6 +221,34 @@ enum ProjectFileCoder {
                 layerOrder.addChild(element)
             }
             root.addChild(layerOrder)
+        }
+
+        // 코스 목록은 선택 요소라 없어도 읽힌다(버전은 올리지 않는다). 섹션·이미지의 속성과 `LayerOrder`에는
+        // 지금 고른 코스의 구성을 그대로 써서, 코스를 모르는 리더도 그 코스를 읽는다.
+        let courses = project.resolvedCourses
+        if !courses.isEmpty {
+            let layerIDs = Set(project.sections.map(\.id)).union(project.imageLayers.map(\.id))
+            let coursesElement = XMLElement(name: "Courses")
+            if let current = project.currentCourseID {
+                coursesElement.addAttribute(attribute("current", current.uuidString))
+            }
+            for course in courses {
+                let courseElement = XMLElement(name: "Course")
+                courseElement.addAttribute(attribute("id", course.id.uuidString))
+                courseElement.addAttribute(attribute("name", course.name))
+                for id in course.layerOrder where layerIDs.contains(id) {
+                    let element = XMLElement(name: "Layer")
+                    element.addAttribute(attribute("ref", id.uuidString))
+                    if course.hiddenLayerIDs.contains(id) {
+                        element.addAttribute(attribute("hidden", "true"))
+                    } else if course.includedSectionIDs.contains(id) {
+                        element.addAttribute(attribute("course", "true"))
+                    }
+                    courseElement.addChild(element)
+                }
+                coursesElement.addChild(courseElement)
+            }
+            root.addChild(coursesElement)
         }
 
         let doc = XMLDocument(rootElement: root)

@@ -132,7 +132,7 @@ private struct MapFileRow: View {
                 )
                 .font(.caption)
                 .foregroundStyle(file.hasSurfaceInfo ? Color.green : Color.secondary)
-                // 고도 정보가 있는 지도는 '코스 > 고도 새로고침'의 소스로 나온다.
+                // 고도 정보가 있는 지도는 '프로젝트 > 고도 새로고침'의 소스로 나온다.
                 if file.hasElevation == true {
                     Label("고도 정보 있음", systemImage: "checkmark.circle")
                         .font(.caption)

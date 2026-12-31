@@ -32,7 +32,7 @@ struct CourseBoyApp: App {
         .defaultSize(width: 1100, height: 680)
         .windowResizability(.contentMinSize)
 
-        WindowGroup("코스로 만들 경로", id: "route-library") {
+        WindowGroup("프로젝트로 만들 경로", id: "route-library") {
             RouteLibraryView()
                 .environment(routeListVM)
         }
@@ -42,7 +42,7 @@ struct CourseBoyApp: App {
         .windowResizability(.contentMinSize)
         .modelContainer(container.modelContainer)
 
-        WindowGroup("코스 만들기", id: "route-workspace", for: String.self) { $routeID in
+        WindowGroup("프로젝트 만들기", id: "route-workspace", for: String.self) { $routeID in
             RouteWorkspaceView(routeID: routeID, container: container)
                 .environment(routeListVM)
         }

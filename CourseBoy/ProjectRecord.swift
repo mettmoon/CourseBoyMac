@@ -354,6 +354,69 @@ struct CourseSectionTrack: Identifiable, Sendable {
     let courseStartKm: Double
 }
 
+// MARK: - ProjectCourse
+
+/// 프로젝트 안의 코스 하나. 같은 섹션·이미지를 다른 순서와 구성으로 묶은 것이다.
+/// 섹션의 경로·큐·이름·색은 프로젝트가 함께 쓰고, 코스는 레이어 순서와 섹션의 코스 포함 여부, 레이어의 가림만 따로 가진다.
+/// 지금 고른 코스의 구성은 `ProjectRecord`의 `sections`·`imageLayers`·`layerOrder`에 풀어져 있어, 화면·내보내기는 그 값만 읽으면 된다.
+struct ProjectCourse: Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var name: String
+    /// 레이어 순서(앞쪽일수록 지도에서 위). 섹션끼리의 순서가 이 코스의 주행 순서다.
+    /// 여기에 없는 레이어(이 코스를 고르지 않은 동안 새로 생긴 것)는 가린 채 맨 뒤에 둔다.
+    var layerOrder: [UUID] = []
+    /// 코스에 넣은 섹션.
+    var includedSectionIDs: Set<UUID> = []
+    /// 가린 섹션·이미지.
+    var hiddenLayerIDs: Set<UUID> = []
+
+    static func defaultName(at index: Int) -> String { "코스 \(index + 1)" }
+
+    /// 지금 화면에 풀어져 있는 구성을 코스로 담는다.
+    static func capture(
+        id: UUID, name: String,
+        sections: [CourseSection], imageLayers: [CourseImageLayer], layerOrder: [UUID]
+    ) -> ProjectCourse {
+        ProjectCourse(
+            id: id,
+            name: name,
+            layerOrder: ProjectRecord.normalizedLayerOrder(
+                layerOrder, sectionIDs: sections.map(\.id), imageIDs: imageLayers.map(\.id)
+            ),
+            includedSectionIDs: Set(sections.filter(\.isCourse).map(\.id)),
+            hiddenLayerIDs: Set(sections.filter(\.isHidden).map(\.id))
+                .union(imageLayers.filter { !$0.isVisible }.map(\.id))
+        )
+    }
+
+    /// 이 코스의 구성을 섹션·이미지에 입히고 레이어 순서를 돌려준다. 섹션 배열은 이 코스의 주행 순서로 다시 놓인다.
+    func apply(to sections: inout [CourseSection], imageLayers: inout [CourseImageLayer]) -> [UUID] {
+        let known = Set(layerOrder)
+        let rank = Dictionary(layerOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        // 순서에 없는 섹션은 지금 순서대로 맨 뒤에 둔다.
+        sections = sections.enumerated()
+            .sorted { lhs, rhs in
+                let l = rank[lhs.element.id] ?? Int.max
+                let r = rank[rhs.element.id] ?? Int.max
+                return l != r ? l < r : lhs.offset < rhs.offset
+            }
+            .map(\.element)
+        for index in sections.indices {
+            let id = sections[index].id
+            let hidden = !known.contains(id) || hiddenLayerIDs.contains(id)
+            sections[index].isHidden = hidden
+            sections[index].isCourse = !hidden && includedSectionIDs.contains(id)
+        }
+        for index in imageLayers.indices {
+            let id = imageLayers[index].id
+            imageLayers[index].isVisible = known.contains(id) && !hiddenLayerIDs.contains(id)
+        }
+        return ProjectRecord.normalizedLayerOrder(
+            layerOrder, sectionIDs: sections.map(\.id), imageIDs: imageLayers.map(\.id)
+        )
+    }
+}
+
 // MARK: - ProjectRecord
 
 /// CSB 문서 하나에 담기는 프로젝트. 직접 만들거나 RouteRecord에서 만든다.
@@ -365,13 +428,13 @@ final class ProjectRecord: ObservableObject, Identifiable {
     /// 순서가 곧 코스 진행 순서다. 섹션끼리의 레이어 순서도 이를 따른다(앞쪽 섹션일수록 맵에서 위에 그려진다. 이미지와 섞인 순서는 `layerOrder`). 빈 코스도 편집을 위해 빈 섹션 하나를 유지한다.
     @Published var sections: [CourseSection] = [CourseSection()]
 
-    /// "코스로 만들기" 출처 RouteRecord.routeID. 직접 생성이면 nil.
+    /// "프로젝트로 만들기" 출처 RouteRecord.routeID. 직접 생성이면 nil.
     @Published var sourceRouteID: String?
 
     /// TCX·GPX 가져오기로 만든 경우 원본 파일 경로. 직접 만들었거나 파일을 문서로 바로 열었거나 Strava 경로에서 만들었으면 nil.
     @Published var sourceFilePath: String?
 
-    /// "코스 만들기"에서 선택한 Strava 구간 정보. CSB 저장 및 클립보드 복사에 사용한다.
+    /// "프로젝트 만들기"에서 선택한 Strava 구간 정보. CSB 저장 및 클립보드 복사에 사용한다.
     @Published var segmentSnapshots: [CourseSegmentSnapshot] = []
 
     /// 지도에 깔아 보는 외부 이미지들. 앞쪽일수록 위에 그린다(섹션과 섞인 순서는 `layerOrder`). CSB에는 파일 경로·북마크와 배치만 저장한다.
@@ -381,6 +444,23 @@ final class ProjectRecord: ObservableObject, Identifiable {
     /// 섹션끼리의 순서는 언제나 `sections` 순서(주행 순서)와 같다. 읽을 때는 `orderedLayerIDs`를 쓴다.
     /// 프로젝트 창에서는 `ProjectEditorDraft`가 이 값을 고친다.
     @Published var layerOrder: [UUID] = []
+
+    /// 프로젝트의 코스들. 지금 고른 코스(`currentCourseID`)의 구성은 위의 `sections`·`imageLayers`·`layerOrder`에 풀어져 있고,
+    /// 여기 든 그 코스의 값은 낡았을 수 있다. 저장할 때는 `resolvedCourses`를 쓴다.
+    /// 비어 있으면(예전 파일, 가져온 TCX·GPX) 편집을 시작할 때 지금 구성으로 코스 하나를 만든다.
+    @Published var courses: [ProjectCourse] = []
+    @Published var currentCourseID: UUID?
+
+    /// 지금 고른 코스를 화면에 풀어져 있는 구성으로 새로 담은 코스 목록.
+    var resolvedCourses: [ProjectCourse] {
+        courses.map { course in
+            guard course.id == currentCourseID else { return course }
+            return ProjectCourse.capture(
+                id: course.id, name: course.name,
+                sections: sections, imageLayers: imageLayers, layerOrder: layerOrder
+            )
+        }
+    }
 
     /// `layerOrder`를 지금의 섹션·이미지에 맞춰 정리한 순서.
     var orderedLayerIDs: [UUID] {

@@ -2,7 +2,7 @@ import Foundation
 import CourseBoyKit
 import CourseBoyMapFile
 
-/// 고도를 다시 받아 올 수 있는 소스. '코스 > 고도 새로고침' 메뉴에 나온다.
+/// 고도를 다시 받아 올 수 있는 소스. '프로젝트 > 고도 새로고침' 메뉴에 나온다.
 enum ElevationSource: Identifiable, Equatable, Sendable {
     /// 설정에서 추가한 지도 파일의 수치표고모델(DEM). 네트워크 없이 읽고, 고른 세기로 평활화한다.
     case mapFile(MapFile, smoothing: ElevationSmoothing.Level)

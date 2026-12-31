@@ -26,6 +26,15 @@ final class ProjectEditorDraft {
     /// 지도에 깔아 보는 이미지들. 레이어 순서는 `layerIDs`가 정한다.
     var imageLayers: [CourseImageLayer]
 
+    /// 프로젝트의 코스들. 지금 고른 코스의 구성은 `sections`·`imageLayers`·`layerOrder`에 풀어져 있고,
+    /// 여기 든 그 코스의 순서·포함·가림 값은 코스를 바꾸거나 문서에 반영할 때만 새로 담는다(이름은 늘 맞다).
+    private(set) var courses: [ProjectCourse]
+    private(set) var currentCourseID: UUID
+
+    var currentCourseName: String {
+        courses.first { $0.id == currentCourseID }?.name ?? ""
+    }
+
     /// 레이어 순서(id). 섹션을 더하거나 지운 뒤에는 맞지 않을 수 있어, 읽을 때는 `layerIDs`를 쓴다.
     private var layerOrder: [UUID]
 
@@ -91,11 +100,22 @@ final class ProjectEditorDraft {
         selectedSectionID = initialSections[0].id
         title = project.title
         imageLayers = project.imageLayers
-        layerOrder = ProjectRecord.normalizedLayerOrder(
+        let initialOrder = ProjectRecord.normalizedLayerOrder(
             project.layerOrder,
             sectionIDs: initialSections.map(\.id),
             imageIDs: project.imageLayers.map(\.id)
         )
+        layerOrder = initialOrder
+        // 코스가 없는 프로젝트(예전 파일, 가져온 TCX·GPX)는 지금 구성을 코스 하나로 삼는다.
+        var initialCourses = project.courses
+        if initialCourses.isEmpty {
+            initialCourses = [ProjectCourse.capture(
+                id: UUID(), name: ProjectCourse.defaultName(at: 0),
+                sections: initialSections, imageLayers: project.imageLayers, layerOrder: initialOrder
+            )]
+        }
+        courses = initialCourses
+        currentCourseID = initialCourses.first { $0.id == project.currentCourseID }?.id ?? initialCourses[0].id
     }
 
     /// allTrackPoints 캐시. trackSegments 의 identity(개수+각 구간 길이+첫/끝 좌표)로 무효화.
@@ -177,6 +197,92 @@ final class ProjectEditorDraft {
         if layerOrder != ids { layerOrder = ids }
         if project.layerOrder != ids { project.layerOrder = ids }
         if hasValidTitle, project.title != normalizedTitle { project.title = normalizedTitle }
+        storeCurrentCourse()
+        if project.courses != courses { project.courses = courses }
+        if project.currentCourseID != currentCourseID { project.currentCourseID = currentCourseID }
+    }
+
+    // MARK: - 코스
+
+    /// 화면에 풀어져 있는 구성을 지금 고른 코스에 담는다.
+    private func storeCurrentCourse() {
+        guard let index = courses.firstIndex(where: { $0.id == currentCourseID }) else { return }
+        let captured = ProjectCourse.capture(
+            id: currentCourseID, name: courses[index].name,
+            sections: sections, imageLayers: imageLayers, layerOrder: layerIDs
+        )
+        if courses[index] != captured { courses[index] = captured }
+    }
+
+    /// 코스의 구성을 화면에 푼다. 고른 섹션은 그대로 둔다.
+    private func loadCourse(_ course: ProjectCourse) {
+        currentCourseID = course.id
+        var newSections = sections
+        var newImages = imageLayers
+        layerOrder = course.apply(to: &newSections, imageLayers: &newImages)
+        sections = newSections
+        imageLayers = newImages
+    }
+
+    /// 다른 코스로 바꾼다. 지금 구성은 지금 코스에 담아 둔다.
+    func selectCourse(_ id: UUID) {
+        guard id != currentCourseID, let target = courses.first(where: { $0.id == id }) else { return }
+        let old = takeSnapshot()
+        storeCurrentCourse()
+        loadCourse(target)
+        registerUndo(before: old, actionName: "코스 바꾸기")
+    }
+
+    /// 지금 코스의 구성을 그대로 베낀 새 코스를 만들어 고른다.
+    func addCourse() {
+        let old = takeSnapshot()
+        storeCurrentCourse()
+        guard var copy = courses.first(where: { $0.id == currentCourseID }) else { return }
+        copy.id = UUID()
+        copy.name = unusedCourseName()
+        courses.append(copy)
+        currentCourseID = copy.id
+        registerUndo(before: old, actionName: "코스 추가")
+    }
+
+    private func unusedCourseName() -> String {
+        let names = Set(courses.map(\.name))
+        var index = courses.count
+        while names.contains(ProjectCourse.defaultName(at: index)) { index += 1 }
+        return ProjectCourse.defaultName(at: index)
+    }
+
+    func renameCourse(_ id: UUID, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = courses.firstIndex(where: { $0.id == id }),
+              courses[index].name != trimmed else { return }
+        let old = takeSnapshot()
+        courses[index].name = trimmed
+        registerUndo(before: old, actionName: "코스 이름 변경")
+    }
+
+    var canDeleteCourse: Bool { courses.count > 1 }
+
+    /// 코스를 지운다. 섹션과 이미지는 프로젝트에 그대로 남는다. 지금 코스를 지우면 옆 코스로 바꾼다.
+    func deleteCourse(_ id: UUID) {
+        guard canDeleteCourse, let index = courses.firstIndex(where: { $0.id == id }) else { return }
+        let old = takeSnapshot()
+        if id == currentCourseID {
+            loadCourse(courses[index > 0 ? index - 1 : 1])
+        }
+        courses.remove(at: index)
+        registerUndo(before: old, actionName: "코스 삭제")
+    }
+
+    /// 섹션을 나눠 생긴 오른쪽 섹션을 다른 코스들에도 원래 섹션 바로 뒤에, 같은 포함·가림 상태로 넣는다.
+    /// 그러지 않으면 다른 코스에서는 나눈 뒤쪽 절반이 빠진 것처럼 된다.
+    private func inheritInOtherCourses(_ newID: UUID, from originID: UUID) {
+        for index in courses.indices where courses[index].id != currentCourseID {
+            guard let position = courses[index].layerOrder.firstIndex(of: originID) else { continue }
+            courses[index].layerOrder.insert(newID, at: position + 1)
+            if courses[index].includedSectionIDs.contains(originID) { courses[index].includedSectionIDs.insert(newID) }
+            if courses[index].hiddenLayerIDs.contains(originID) { courses[index].hiddenLayerIDs.insert(newID) }
+        }
     }
 
     // MARK: - Snapshot undo
@@ -187,12 +293,15 @@ final class ProjectEditorDraft {
         let selectedSectionID: UUID
         let imageLayers: [CourseImageLayer]
         let layerOrder: [UUID]
+        let courses: [ProjectCourse]
+        let currentCourseID: UUID
     }
 
     private func takeSnapshot() -> Snapshot {
         Snapshot(
             title: title, sections: sections, selectedSectionID: selectedSectionID,
-            imageLayers: imageLayers, layerOrder: layerIDs
+            imageLayers: imageLayers, layerOrder: layerIDs,
+            courses: courses, currentCourseID: currentCourseID
         )
     }
 
@@ -201,6 +310,8 @@ final class ProjectEditorDraft {
         sections = s.sections
         imageLayers = s.imageLayers
         layerOrder = s.layerOrder
+        courses = s.courses
+        currentCourseID = s.currentCourseID
         selectedSectionID = sections.contains { $0.id == s.selectedSectionID }
             ? s.selectedSectionID
             : sections[0].id
@@ -801,6 +912,7 @@ final class ProjectEditorDraft {
                 sections[index] = left
                 sections.insert(right, at: index + 1)
                 Self.assignMissingColors(in: &sections)
+                inheritInOtherCourses(right.id, from: left.id)
                 selectedSectionID = right.id
                 registerUndo(before: old, actionName: "섹션 분할")
                 return true
@@ -1045,6 +1157,7 @@ final class ProjectEditorDraft {
         sections[sectionIndex] = left
         sections.insert(right, at: sectionIndex + 1)
         Self.assignMissingColors(in: &sections)
+        inheritInOtherCourses(right.id, from: left.id)
         selectedSectionID = right.id
         registerUndo(before: old, actionName: "섹션 분할")
     }

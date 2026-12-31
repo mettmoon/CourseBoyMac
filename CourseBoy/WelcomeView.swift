@@ -59,8 +59,8 @@ struct WelcomeView: View {
 
             VStack(spacing: 12) {
                 DispatchButton(
-                    title: "경로에서 코스 만들기",
-                    subtitle: "Strava 경로를 골라 코스로 변환",
+                    title: "경로에서 프로젝트 만들기",
+                    subtitle: "Strava 경로를 골라 프로젝트로 변환",
                     systemImage: "bicycle"
                 ) { openWindow(id: "route-library") }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import CourseBoyKit
 
-/// 별도 윈도우에서 단일 경로(라우트)를 코스로 변환하기 전에 확인하는 임시 워크스페이스.
+/// 별도 윈도우에서 단일 경로(라우트)를 프로젝트로 변환하기 전에 확인하는 임시 워크스페이스.
 /// 좌측 사이드바에서 포함할 구간을 고르고, 가운데 지도 + 우측 RouteDetailView 인스펙터로 확인한다.
 /// 3D 경로는 툴바의 버튼으로 별도 윈도우에서 띄운다.
 struct RouteWorkspaceView: View {
@@ -34,13 +34,13 @@ struct RouteWorkspaceView: View {
             if let route {
                 workspace(for: route)
                     .navigationTitle(route.title)
-                    .navigationSubtitle("코스 만들기")
+                    .navigationSubtitle("프로젝트 만들기")
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 makeCourseFromCurrentSelection(route: route)
                             } label: {
-                                Label("코스 만들기", systemImage: "checkmark.circle")
+                                Label("프로젝트 만들기", systemImage: "checkmark.circle")
                             }
                             .disabled(parsedCourse == nil)
                         }

@@ -91,7 +91,7 @@ struct ProjectEditorView: View {
     @State private var keepsRangeOnNextCueChange = false
     @State private var isInspectorPresented = true
     /// 우측 인스펙터에서 보고 있는 탭. 마지막으로 고른 것(레이어·큐·구간·지점)을 따라 바뀐다.
-    @State private var inspectorTab: CourseInspectorTab = .course
+    @State private var inspectorTab: CourseInspectorTab = .project
     /// 레이어 목록에서 고른 섹션·이미지. 편집 대상 섹션은 `draft.selectedSectionID`다.
     @State private var selectedLayerIDs: Set<UUID> = []
     /// 증가시키면 고도 그래프·지도가 전체 보기로 돌아간다.
@@ -525,7 +525,7 @@ struct ProjectEditorView: View {
         .padding(16)
     }
 
-    /// 탭(코스·레이어·큐시트·선택 구간·선택 위치)과 고른 탭의 내용.
+    /// 탭(프로젝트·레이어·큐시트·선택 구간·선택 위치)과 고른 탭의 내용.
     private var selectionInspectorPane: some View {
         VStack(spacing: 0) {
             Picker("정보", selection: $inspectorTab) {
@@ -1470,10 +1470,16 @@ private struct ProjectEditorCuesheetSidebar: View {
     @State private var lastCueSelectionClick: (eventNumber: Int?, time: Date)?
     @State private var renamingSectionID: UUID?
     @State private var renameText = ""
+    @State private var isRenamingCourse = false
+    @State private var courseRenameText = ""
     @FocusState private var isRenameFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
+            courseHeader
+
+            Divider()
+
             Picker("목록", selection: $tab) {
                 ForEach(CourseSidebarTab.allCases) { tab in
                     Image(systemName: tab.systemImage)
@@ -1514,6 +1520,61 @@ private struct ProjectEditorCuesheetSidebar: View {
                 },
                 onCancel: { sectionImportCandidates = nil }
             )
+        }
+    }
+
+    // MARK: 코스 선택
+
+    /// 프로젝트의 코스를 고르고 더하고 지우는 줄. 아래 레이어 목록과 큐시트는 고른 코스의 것이다.
+    private var courseHeader: some View {
+        HStack(spacing: 6) {
+            Menu {
+                ForEach(draft.courses) { course in
+                    Toggle(course.name, isOn: Binding(
+                        get: { course.id == draft.currentCourseID },
+                        set: { if $0 { draft.selectCourse(course.id) } }
+                    ))
+                }
+                Divider()
+                Button {
+                    draft.addCourse()
+                } label: {
+                    Label("새 코스", systemImage: "plus")
+                }
+                Button {
+                    courseRenameText = draft.currentCourseName
+                    isRenamingCourse = true
+                } label: {
+                    Label("이름 바꾸기…", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    draft.deleteCourse(draft.currentCourseID)
+                } label: {
+                    Label("코스 삭제", systemImage: "trash")
+                }
+                .disabled(!draft.canDeleteCourse)
+            } label: {
+                Label(draft.currentCourseName, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .help("코스 고르기. 새 코스는 지금 코스의 순서·포함·가림을 그대로 베껴 만듭니다.")
+
+            Spacer(minLength: 0)
+
+            if draft.courses.count > 1 {
+                Text("\(draft.courses.count)개")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .alert("코스 이름", isPresented: $isRenamingCourse) {
+            TextField("코스 이름", text: $courseRenameText)
+            Button("확인") { draft.renameCourse(draft.currentCourseID, to: courseRenameText) }
+            Button("취소", role: .cancel) {}
         }
     }
 
@@ -1717,7 +1778,7 @@ private struct ProjectEditorCuesheetSidebar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("섹션이나 파일(코스 파일·이미지) 추가")
+                .help("섹션이나 파일(경로 파일·이미지) 추가")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1734,7 +1795,7 @@ private struct ProjectEditorCuesheetSidebar: View {
                 .onMove { source, destination in
                     draft.moveLayers(fromOffsets: source, toOffset: destination)
                 }
-                // Finder에서 코스 파일·이미지를 끌어다 놓으면 놓은 자리(레이어 사이)에 넣는다.
+                // Finder에서 경로 파일·이미지를 끌어다 놓으면 놓은 자리(레이어 사이)에 넣는다.
                 .dropDestination(for: URL.self) { urls, index in
                     let files = urls.filter(\.isFileURL)
                     guard !files.isEmpty else { return }
@@ -1967,7 +2028,7 @@ private struct ProjectEditorCuesheetSidebar: View {
 
     // MARK: 파일 추가
 
-    /// 코스 파일(csb·tcx·gpx)과 이미지를 함께 고른다.
+    /// 경로 파일(csb·tcx·gpx)과 이미지를 함께 고른다.
     private func addFiles() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -1975,14 +2036,14 @@ private struct ProjectEditorCuesheetSidebar: View {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = CourseSectionImporter.readableContentTypes + [.image]
         panel.prompt = "추가"
-        panel.message = "추가할 코스 파일(CSB·TCX·GPX)이나 이미지를 고르세요"
+        panel.message = "추가할 경로 파일(CSB·TCX·GPX)이나 이미지를 고르세요"
 
         guard panel.runModal() == .OK else { return }
         importFiles(panel.urls, atLayerIndex: nil)
     }
 
-    /// 코스 파일과 이미지를 레이어로 넣는다.
-    /// 코스 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 코스 파일이 하나뿐이고 섹션이 여러 개면 넣을 섹션과 코스 포함 여부를 묻는다.
+    /// 경로 파일과 이미지를 레이어로 넣는다.
+    /// 경로 파일의 섹션은 코스에서 뺀 채로 넣는다(참고용). 경로 파일이 하나뿐이고 섹션이 여러 개면 넣을 섹션과 코스 포함 여부를 묻는다.
     /// 넣은 이미지는 바로 지도에서 맞출 수 있게 고른다.
     /// - `layerIndex`가 없으면(파일 추가 메뉴) 이미지는 맨 위 이미지 위에, 섹션은 고른 섹션 뒤에 넣는다.
     /// - 있으면(레이어 목록에 끌어다 놓기) 그 자리에 파일 순서대로 넣는다.
@@ -2018,7 +2079,7 @@ private struct ProjectEditorCuesheetSidebar: View {
         let courseFiles = imported.compactMap { item -> (name: String, sections: [CourseSection])? in
             if case .course(let name, let sections) = item { (name, sections) } else { nil }
         }
-        // 코스 파일이 하나뿐인데 섹션이 여럿이면 고르는 시트를 띄우고, 이미지만 먼저 넣는다.
+        // 경로 파일이 하나뿐인데 섹션이 여럿이면 고르는 시트를 띄우고, 이미지만 먼저 넣는다.
         let picksSections = courseFiles.count == 1 && courseFiles[0].sections.count > 1
 
         if let layerIndex {
@@ -2488,13 +2549,13 @@ private struct CuePointEditSheet: View {
 
 /// 우측 인스펙터의 탭.
 enum CourseInspectorTab: String, CaseIterable, Identifiable {
-    case course, layer, cue, range, point
+    case project, layer, cue, range, point
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .course: "코스"
+        case .project: "프로젝트"
         case .layer: "레이어"
         case .cue: "큐시트"
         case .range: "선택 구간"
@@ -2505,7 +2566,7 @@ enum CourseInspectorTab: String, CaseIterable, Identifiable {
     /// 탭에 제목 대신 보여 주는 SF Symbol 이름.
     var systemImage: String {
         switch self {
-        case .course: "map"
+        case .project: "map"
         case .layer: "square.3.layers.3d"
         case .cue: "signpost.right"
         case .range: "selection.pin.in.out"
@@ -2533,8 +2594,8 @@ private struct CourseInspectorEmptyView: View {
 
 // MARK: - ProjectEditorInspectorView
 
-/// 우측 인스펙터의 코스·레이어·큐시트 탭 내용.
-/// 코스 탭은 코스 개요를, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
+/// 우측 인스펙터의 프로젝트·레이어·큐시트 탭 내용.
+/// 프로젝트 탭은 프로젝트 개요와 지금 코스의 요약을, 레이어 탭은 목록에서 고른 레이어(섹션·이미지)를,
 /// 큐시트 탭은 고른 큐의 상세 정보와 "수정"·"삭제" 버튼을 보여 준다. 거리는 모두 코스 전체 기준이다.
 private struct ProjectEditorInspectorView: View {
     var tab: CourseInspectorTab
@@ -2610,7 +2671,7 @@ private struct ProjectEditorInspectorView: View {
 
     var body: some View {
         switch tab {
-        case .course, .range, .point:
+        case .project, .range, .point:
             VStack(spacing: 0) {
                 titleHeader
                     .padding(.horizontal, 12)
@@ -2844,7 +2905,7 @@ private struct ProjectEditorInspectorView: View {
         "\(Int((value * 100).rounded()))%"
     }
 
-    // MARK: 코스 탭
+    // MARK: 프로젝트 탭
 
     @ViewBuilder
     private func courseOverview() -> some View {
@@ -2857,7 +2918,7 @@ private struct ProjectEditorInspectorView: View {
         let totalLoss = courseIndices.reduce(0) { $0 + draft.elevationLossM(forSectionAt: $1) }
 
         VStack(alignment: .leading, spacing: 20) {
-            Text("코스 개요")
+            Text("프로젝트 개요")
                 .font(.title3.weight(.semibold))
 
             section(title: "기본 정보", icon: "doc.text") {
@@ -2867,6 +2928,7 @@ private struct ProjectEditorInspectorView: View {
             }
 
             section(title: "주행 요약", icon: "speedometer") {
+                infoRow("코스", value: draft.currentCourseName)
                 infoRow("총 거리", value: formatRouteDistance(totalKm))
                 infoRow("획득고도", value: formatEle(elevation.hasData ? totalGain : nil), valueColor: .red)
                 infoRow("누적 하강", value: formatEle(elevation.hasData ? totalLoss : nil), valueColor: .blue)

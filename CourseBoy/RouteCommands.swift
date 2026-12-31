@@ -7,7 +7,7 @@ struct RouteCommands: Commands {
 
     var body: some Commands {
         CommandMenu("경로") {
-            Button("경로에서 코스 만들기…") {
+            Button("경로에서 프로젝트 만들기…") {
                 openWindow(id: "route-library")
             }
 
@@ -29,7 +29,7 @@ struct RouteCommands: Commands {
 
             Divider()
 
-            Button("코스 만들기") {
+            Button("프로젝트 만들기") {
                 handler?.makeIntoCourse()
             }
             .disabled(handler == nil || handler?.canExport == false)

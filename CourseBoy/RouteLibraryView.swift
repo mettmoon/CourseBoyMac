@@ -20,9 +20,9 @@ enum RouteLibraryTab: Hashable {
     case others
 }
 
-/// 코스로 만들 경로를 고르는 별도 윈도우.
+/// 프로젝트로 만들 경로를 고르는 별도 윈도우.
 /// Strava 내 경로와 그 목록에 없는 다운로드 경로를 탭으로 나눠 보여주고, 행 버튼은 상태에 따라
-/// "다운로드" → (구간 정보 수집 중) → "코스 만들기"로 바뀐다.
+/// "다운로드" → (구간 정보 수집 중) → "프로젝트 만들기"로 바뀐다.
 struct RouteLibraryView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -106,7 +106,7 @@ struct RouteLibraryView: View {
             content
         }
         .frame(minWidth: 440, idealWidth: 520, minHeight: 420, idealHeight: 640)
-        .navigationTitle("코스로 만들 경로")
+        .navigationTitle("프로젝트로 만들 경로")
         .task { await routeVM.reconcile() }
         .task {
             await routeVM.load()
@@ -143,9 +143,9 @@ struct RouteLibraryView: View {
             }
         } message: { item in
             if item.remote == nil {
-                Text("TCX와 구간 정보가 삭제되고 목록에서 사라집니다. 이미 만든 코스는 그대로 남습니다.")
+                Text("TCX와 구간 정보가 삭제되고 목록에서 사라집니다. 이미 만든 프로젝트는 그대로 남습니다.")
             } else {
-                Text("TCX와 구간 정보가 삭제됩니다. 다시 다운로드할 수 있고, 이미 만든 코스는 그대로 남습니다.")
+                Text("TCX와 구간 정보가 삭제됩니다. 다시 다운로드할 수 있고, 이미 만든 프로젝트는 그대로 남습니다.")
             }
         }
         .focusedSceneValue(\.addRouteAction, { showingURLImport = true })
@@ -370,7 +370,7 @@ private struct RouteLibraryRow: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         case .ready:
-            Button("코스 만들기", action: onMakeCourse)
+            Button("프로젝트 만들기", action: onMakeCourse)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }

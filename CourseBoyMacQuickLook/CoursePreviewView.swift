@@ -1,15 +1,33 @@
 import CoursePreviewCore
 import SwiftUI
 
+/// 파일의 코스 하나를 보여 준다. 프로젝트에 코스가 여럿이면 제목 자리의 메뉴로 골라 본다.
 struct CoursePreviewView: View {
-    let course: LoadedCourse
+    /// 하나 이상이다.
+    let courses: [LoadedCourse]
+    @State private var selectedIndex: Int
+
+    init(courses: [LoadedCourse], initialIndex: Int = 0) {
+        self.courses = courses
+        _selectedIndex = State(initialValue: min(max(initialIndex, 0), max(courses.count - 1, 0)))
+    }
+
+    private var course: LoadedCourse { courses[selectedIndex] }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
             GeometryReader { proxy in
-                if proxy.size.width >= 760 {
+                if course.trackPoints.isEmpty {
+                    // 코스에 넣은 섹션이 없거나 그 섹션들에 경로가 없다.
+                    ContentUnavailableView {
+                        Label("경로 없음", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    } description: {
+                        Text("이 코스에 넣은 섹션에 경로가 없습니다.")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if proxy.size.width >= 760 {
                     HStack(spacing: 0) {
                         CoursePreviewMapSnapshotView(course: course)
                             .frame(minWidth: 420)
@@ -34,9 +52,22 @@ struct CoursePreviewView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(course.title)
+                if courses.count > 1 {
+                    Picker("코스", selection: $selectedIndex) {
+                        ForEach(courses.indices, id: \.self) { index in
+                            Text(courses[index].title).tag(index)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
                     .font(.title2.weight(.semibold))
-                    .lineLimit(1)
+                    .help("볼 코스 고르기")
+                } else {
+                    Text(course.title)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(1)
+                }
                 Spacer()
                 Text(course.fileKind.rawValue)
                     .font(.caption.weight(.semibold))

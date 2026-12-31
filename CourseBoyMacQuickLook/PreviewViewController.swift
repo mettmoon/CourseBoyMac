@@ -20,11 +20,11 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
         do {
             let loaded = try await Task.detached(priority: .userInitiated) {
-                try PreviewCourseLoader.load(from: url)
+                try RouteFileLoader.loadCourses(from: url)
             }.value
             try Task.checkCancellation()
             guard requestID == currentRequestID else { return }
-            show(AnyView(CoursePreviewView(courses: loaded.courses, initialIndex: loaded.initialIndex)))
+            show(AnyView(CoursePreviewView(courses: loaded.courses, initialIndex: loaded.currentIndex)))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
